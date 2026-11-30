@@ -2,6 +2,7 @@ package com.example.myapplication
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -51,7 +52,7 @@ fun EscribirScreen(
 
     val novelaAbierta = misNovelas.find { it.id == novelaAbiertaId }
 
-    // VISTA 3: EDITOR DIRECTO DE CAPÍTULO (Aquí se escribe y se elige Publicar o Borrador)
+    // VISTA 3: EDITOR DIRECTO DE CAPÍTULO
     if (novelaAbierta != null && editandoCapituloIndice != null) {
         val esNuevoCap = editandoCapituloIndice == -1
         val capExistente = if (!esNuevoCap) novelaAbierta.capitulos.getOrNull(editandoCapituloIndice!!) else null
@@ -69,6 +70,12 @@ fun EscribirScreen(
         var mensajeCap by remember { mutableStateOf("") }
         var mostrarDialogoPubCap by remember { mutableStateOf(false) }
         var anuncioComunidadCap by remember { mutableStateOf("") }
+        var avisoBloqueoFecha by remember { mutableStateOf<String?>(null) }
+
+        val ahora = System.currentTimeMillis()
+        val fechaEstrenoNovela = novelaAbierta.fechaPublicacionProgramada
+        val novelaEstaProgramada = !novelaAbierta.esPublicada && fechaEstrenoNovela > ahora
+        val formatoFecha = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()) }
 
         BackHandler {
             editandoCapituloIndice = null
@@ -79,6 +86,18 @@ fun EscribirScreen(
                 mensajeCap = "Escribe el contenido del capítulo."
                 return
             }
+
+            if (publicarNovela && novelaEstaProgramada) {
+                avisoBloqueoFecha = "No puedes publicar este capítulo ahora porque la novela está programada para estrenarse el ${formatoFecha.format(Date(fechaEstrenoNovela))}."
+                return
+            }
+
+            if (!publicarNovela && fechaProgramada > 0L && novelaEstaProgramada && fechaProgramada < fechaEstrenoNovela) {
+                avisoBloqueoFecha = "No puedes programar este capítulo antes de la fecha de salida de la novela (${formatoFecha.format(Date(fechaEstrenoNovela))})."
+                return
+            }
+
+            val eraPrimerCapituloPublicado = publicarNovela && novelaAbierta.capitulos.none { !it.esBorrador }
 
             val capFinal = Capitulo(
                 id = capExistente?.id ?: UUID.randomUUID().toString(),
@@ -108,16 +127,20 @@ fun EscribirScreen(
             val novelaActualizada = novelaAbierta.copy(
                 capitulos = nuevaListaCaps,
                 esPublicada = if (publicarNovela) true else novelaAbierta.esPublicada,
-                fechaPublicacionProgramada = if (!publicarNovela && fechaProgramada > 0L) fechaProgramada else novelaAbierta.fechaPublicacionProgramada
+                fechaPublicacionProgramada = if (!publicarNovela && fechaProgramada > 0L && novelaAbierta.fechaPublicacionProgramada == 0L) {
+                    fechaProgramada
+                } else {
+                    novelaAbierta.fechaPublicacionProgramada
+                }
             )
 
             FirestoreService.guardarNovela(
                 novela = novelaActualizada,
                 onSuccess = { novelaId ->
                     if (!publicarNovela && fechaProgramada > System.currentTimeMillis()) {
-                        val formatoFecha = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(fechaProgramada))
+                        val fechaTxt = formatoFecha.format(Date(fechaProgramada))
                         val textoAnuncio = anuncioComunidadCap.ifBlank {
-                            "¡Nuevo capítulo programado para '${novelaActualizada.titulo}' el $formatoFecha!"
+                            "Nuevo capítulo programado para «${novelaActualizada.titulo}» el $fechaTxt."
                         }
                         FirestoreService.publicarEnComunidad(
                             autor = usuario,
@@ -128,8 +151,49 @@ fun EscribirScreen(
                         )
                     }
                     editandoCapituloIndice = null
+                    if (eraPrimerCapituloPublicado) {
+                        novelaAbiertaId = null
+                        onLimpiarEdicion()
+                    }
                 },
                 onFailure = { mensajeCap = "Error al guardar: ${it.message}" }
+            )
+        }
+
+        if (avisoBloqueoFecha != null) {
+            AlertDialog(
+                onDismissRequest = {
+                    avisoBloqueoFecha = null
+                    editandoCapituloIndice = null
+                },
+                containerColor = colors.cardBg,
+                title = {
+                    Text(
+                        "Fecha no permitida",
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textDark
+                    )
+                },
+                text = {
+                    Text(
+                        text = avisoBloqueoFecha!!,
+                        fontSize = 14.sp,
+                        color = colors.textDark
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            avisoBloqueoFecha = null
+                            editandoCapituloIndice = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.purple),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Entendido", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
             )
         }
 
@@ -137,30 +201,42 @@ fun EscribirScreen(
             AlertDialog(
                 onDismissRequest = { mostrarDialogoPubCap = false },
                 containerColor = colors.cardBg,
-                title = { Text("Opciones de Publicación", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = colors.textDark) },
+                title = {
+                    Text(
+                        "Publicar Capítulo $numeroCap",
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textDark
+                    )
+                },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("¿Cómo deseas publicar el Capítulo $numeroCap?", fontSize = 13.sp, color = colors.textDark)
+                        Text("Elige cuándo estará disponible este capítulo:", fontSize = 13.sp, color = colors.textDark)
 
                         Button(
                             onClick = {
-                                capituloComoBorrador = false
                                 mostrarDialogoPubCap = false
-                                guardarCapituloEnNovela(publicarNovela = true, fechaProgramada = 0L)
+                                if (novelaEstaProgramada) {
+                                    avisoBloqueoFecha = "No puedes publicar este capítulo ahora porque la novela está programada para estrenarse el ${formatoFecha.format(Date(fechaEstrenoNovela))}."
+                                } else {
+                                    capituloComoBorrador = false
+                                    guardarCapituloEnNovela(publicarNovela = true, fechaProgramada = 0L)
+                                }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = colors.purple),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("🚀 Publicar ahora", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("Publicar ahora", color = Color.White, fontWeight = FontWeight.Bold)
                         }
 
                         HorizontalDivider(color = colors.border)
 
-                        Text("O programar lanzamiento en Comunidad:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.purple)
+                        Text("Programar lanzamiento en Comunidad:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textDark)
                         OutlinedTextField(
                             value = anuncioComunidadCap,
                             onValueChange = { anuncioComunidadCap = it },
-                            placeholder = { Text("Mensaje opcional para tus lectores...", fontSize = 12.sp) },
+                            placeholder = { Text("Nota opcional para tus lectores", fontSize = 12.sp) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -168,7 +244,7 @@ fun EscribirScreen(
                         OutlinedButton(
                             onClick = {
                                 val cal = Calendar.getInstance()
-                                DatePickerDialog(
+                                val picker = DatePickerDialog(
                                     context,
                                     { _, year, month, day ->
                                         TimePickerDialog(
@@ -176,13 +252,21 @@ fun EscribirScreen(
                                             { _, hour, minute ->
                                                 val elegida = Calendar.getInstance().apply {
                                                     set(year, month, day, hour, minute, 0)
+                                                    set(Calendar.MILLISECOND, 0)
                                                 }.timeInMillis
-                                                if (elegida > System.currentTimeMillis()) {
-                                                    capituloComoBorrador = false
-                                                    mostrarDialogoPubCap = false
-                                                    guardarCapituloEnNovela(publicarNovela = false, fechaProgramada = elegida)
-                                                } else {
-                                                    mensajeCap = "Elige una fecha y hora futura."
+
+                                                mostrarDialogoPubCap = false
+                                                when {
+                                                    elegida <= System.currentTimeMillis() -> {
+                                                        avisoBloqueoFecha = "No puedes programar un capítulo en una fecha u hora pasada."
+                                                    }
+                                                    novelaEstaProgramada && elegida < fechaEstrenoNovela -> {
+                                                        avisoBloqueoFecha = "No puedes programar este capítulo antes de la fecha de salida de la novela (${formatoFecha.format(Date(fechaEstrenoNovela))})."
+                                                    }
+                                                    else -> {
+                                                        capituloComoBorrador = false
+                                                        guardarCapituloEnNovela(publicarNovela = false, fechaProgramada = elegida)
+                                                    }
                                                 }
                                             },
                                             cal.get(Calendar.HOUR_OF_DAY),
@@ -193,18 +277,23 @@ fun EscribirScreen(
                                     cal.get(Calendar.YEAR),
                                     cal.get(Calendar.MONTH),
                                     cal.get(Calendar.DAY_OF_MONTH)
-                                ).show()
+                                )
+                                picker.datePicker.minDate = System.currentTimeMillis() - 1000L
+                                picker.show()
                             },
                             border = BorderStroke(1.dp, colors.purple),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("⏳ Programar fecha y hora", color = colors.purple, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Outlined.DateRange, contentDescription = null, tint = colors.purple, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Elegir fecha y hora", color = colors.purple, fontWeight = FontWeight.Bold)
                         }
                     }
                 },
                 confirmButton = {
                     TextButton(onClick = { mostrarDialogoPubCap = false }) {
-                        Text("Cancelar", color = colors.purple)
+                        Text("Cancelar", color = colors.textMuted)
                     }
                 }
             )
@@ -219,13 +308,18 @@ fun EscribirScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                TextButton(onClick = { editandoCapituloIndice = null }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) {
-                    Text("← Volver a ${novelaAbierta.titulo}", color = colors.purple, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                TextButton(
+                    onClick = { editandoCapituloIndice = null },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Icon(Icons.Outlined.ArrowBack, contentDescription = null, tint = colors.purple, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Volver a ${novelaAbierta.titulo}", color = colors.purple, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
             }
 
             Text(
-                text = if (esNuevoCap) "Nuevo Capítulo ($numeroCap)" else "Editando Capítulo $numeroCap",
+                text = if (esNuevoCap) "Capítulo $numeroCap" else "Editando Capítulo $numeroCap",
                 fontFamily = FontFamily.Serif,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
@@ -235,20 +329,20 @@ fun EscribirScreen(
             OutlinedTextField(
                 value = tituloCapitulo,
                 onValueChange = { tituloCapitulo = it },
-                label = { Text("Título del Capítulo $numeroCap") },
+                label = { Text("Título del capítulo") },
                 modifier = Modifier.fillMaxWidth()
             )
 
             OutlinedTextField(
                 value = contenidoCapitulo,
                 onValueChange = { contenidoCapitulo = it },
-                label = { Text("Contenido del capítulo...") },
+                label = { Text("Escribe aquí...") },
                 modifier = Modifier.fillMaxWidth(),
-                minLines = 12
+                minLines = 14
             )
 
             if (mensajeCap.isNotEmpty()) {
-                Text(mensajeCap, color = colors.purple, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(mensajeCap, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -257,9 +351,10 @@ fun EscribirScreen(
                         capituloComoBorrador = true
                         guardarCapituloEnNovela(publicarNovela = false, fechaProgramada = 0L)
                     },
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Guardar Borrador", color = colors.purple, fontSize = 12.sp)
+                    Text("Guardar borrador", color = colors.purple, fontSize = 13.sp)
                 }
                 Button(
                     onClick = {
@@ -271,9 +366,10 @@ fun EscribirScreen(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.purple),
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Publicar", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Publicar", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -317,7 +413,9 @@ fun EscribirScreen(
                     },
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
                 ) {
-                    Text("← Volver", color = colors.purple, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Icon(Icons.Outlined.ArrowBack, contentDescription = null, tint = colors.purple, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Volver", color = colors.purple, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
             }
 
@@ -336,13 +434,13 @@ fun EscribirScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(novelaAbierta.categoria.uppercase(), fontSize = 11.sp, color = colors.purple, fontWeight = FontWeight.Bold)
                     Text(novelaAbierta.titulo, fontFamily = FontFamily.Serif, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = colors.textDark)
-                    Text("Por ${novelaAbierta.autor}", fontSize = 13.sp, color = colors.purple, fontWeight = FontWeight.SemiBold)
+                    Text("Por ${novelaAbierta.autor}", fontSize = 13.sp, color = colors.textMuted, fontWeight = FontWeight.SemiBold)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "♥ ${novelaAbierta.corazones}  •  👍 ${novelaAbierta.meGusta}  •  👎 ${novelaAbierta.noMeGusta}\n👁 ${novelaAbierta.vistas} Vistas  •  💬 ${novelaAbierta.totalComentarios} Comentarios",
+                        text = "${novelaAbierta.corazones} corazones  •  ${novelaAbierta.meGusta} me gusta\n${novelaAbierta.vistas} lecturas  •  ${novelaAbierta.totalComentarios} comentarios",
                         fontSize = 11.sp,
-                        color = colors.purple,
-                        fontWeight = FontWeight.SemiBold
+                        color = colors.textMuted,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
@@ -353,7 +451,7 @@ fun EscribirScreen(
             Spacer(modifier = Modifier.height(10.dp))
             Surface(
                 color = colors.cardBg,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(0.8.dp, colors.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -369,7 +467,7 @@ fun EscribirScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (estaTerminadaLocal) "✓ Obra Terminada" else "⏳ Obra en Emisión",
+                                text = if (estaTerminadaLocal) "Obra terminada" else "Obra en emisión",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
                                 color = if (estaTerminadaLocal) Color(0xFF2E7D32) else colors.textDark
@@ -410,7 +508,7 @@ fun EscribirScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(novelaAbierta.etiquetas) { tag ->
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = colors.cardBg,
                             border = BorderStroke(0.8.dp, colors.border)
                         ) {
@@ -436,24 +534,91 @@ fun EscribirScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
+            var capituloAEliminar by remember { mutableStateOf<Capitulo?>(null) }
+
+            if (capituloAEliminar != null) {
+                AlertDialog(
+                    onDismissRequest = { capituloAEliminar = null },
+                    containerColor = colors.cardBg,
+                    title = {
+                        Text(
+                            "Eliminar Capítulo",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    },
+                    text = {
+                        Text(
+                            "¿Seguro que deseas eliminar «Capítulo ${capituloAEliminar!!.numero}: ${capituloAEliminar!!.titulo}»? Esta acción no se puede deshacer.",
+                            fontSize = 14.sp,
+                            color = colors.textDark
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val target = capituloAEliminar!!
+                                val capsActualizados = novelaAbierta.capitulos
+                                    .filterNot { it.id == target.id }
+                                    .mapIndexed { idx, c -> c.copy(numero = idx + 1) }
+
+                                FirestoreService.guardarNovela(
+                                    novela = novelaAbierta.copy(
+                                        capitulos = capsActualizados,
+                                        esPublicada = capsActualizados.any { !it.esBorrador }
+                                    ),
+                                    onSuccess = { capituloAEliminar = null },
+                                    onFailure = { capituloAEliminar = null }
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Text("Eliminar", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { capituloAEliminar = null }) {
+                            Text("Cancelar", color = colors.textMuted)
+                        }
+                    }
+                )
+            }
+
             novelaAbierta.capitulos.forEachIndexed { index, cap ->
                 Surface(
                     color = colors.cardBg,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(0.8.dp, colors.border),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
                         .clickable { editandoCapituloIndice = index }
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "Capítulo ${cap.numero}: ${cap.titulo}",
-                            fontWeight = FontWeight.Bold,
-                            color = colors.textDark
-                        )
-                        if (cap.esBorrador) {
-                            Text("BORRADOR PRIVADO", fontSize = 11.sp, color = colors.purple)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Capítulo ${cap.numero}: ${cap.titulo}",
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textDark
+                            )
+                            if (cap.esBorrador) {
+                                Text("Borrador privado", fontSize = 11.sp, color = colors.purple)
+                            }
+                        }
+                        IconButton(onClick = { capituloAEliminar = cap }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = "Eliminar capítulo",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
@@ -461,20 +626,48 @@ fun EscribirScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = colors.purple.copy(alpha = 0.14f),
-                border = BorderStroke(1.2.dp, colors.purple),
-                modifier = Modifier
-                    .size(52.dp)
-                    .clickable { editandoCapituloIndice = -1 }
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.Add,
-                        contentDescription = "Agregar capítulo",
-                        tint = colors.purple,
-                        modifier = Modifier.size(30.dp)
+            if (!estaTerminadaLocal) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = colors.purple.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, colors.purple),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .clickable { editandoCapituloIndice = -1 }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = "Agregar capítulo",
+                            tint = colors.purple,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Nuevo Capítulo",
+                            color = colors.purple,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = colors.cardBg,
+                    border = BorderStroke(0.8.dp, colors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Esta obra está marcada como terminada. Cámbiala a «Obra en emisión» arriba para agregar más capítulos.",
+                        fontSize = 12.sp,
+                        color = colors.textMuted,
+                        modifier = Modifier.padding(12.dp)
                     )
                 }
             }
@@ -484,10 +677,45 @@ fun EscribirScreen(
         return
     }
 
-    // VISTA 4: CREAR NUEVA NOVELA (Datos, Género con +, Etiquetas con +, y botón Escribir)
     // VISTA 4: CREAR NUEVA NOVELA
     if (creandoNuevaNovela) {
         BackHandler { creandoNuevaNovela = false }
+
+        val userPrefs = remember(usuario.id) {
+            context.getSharedPreferences("readwood_user_tags_${usuario.id}", Context.MODE_PRIVATE)
+        }
+        var generosGuardadosUsuario by remember(usuario.id) {
+            mutableStateOf(
+                (userPrefs.getStringSet("generos_custom", emptySet()) ?: emptySet()).toList().sorted()
+            )
+        }
+        var etiquetasGuardadasUsuario by remember(usuario.id) {
+            mutableStateOf(
+                (userPrefs.getStringSet("etiquetas_custom", emptySet()) ?: emptySet()).toList().sorted()
+            )
+        }
+
+        fun guardarGeneroUsuario(genero: String) {
+            val limpio = genero.trim()
+            if (limpio.isEmpty()) return
+            val actual = (userPrefs.getStringSet("generos_custom", emptySet()) ?: emptySet()).toMutableSet()
+            if (actual.none { it.equals(limpio, ignoreCase = true) }) {
+                actual.add(limpio)
+                userPrefs.edit().putStringSet("generos_custom", actual).apply()
+                generosGuardadosUsuario = actual.toList().sorted()
+            }
+        }
+
+        fun guardarEtiquetaUsuario(etiqueta: String) {
+            val limpia = etiqueta.trim().removePrefix("#")
+            if (limpia.isEmpty()) return
+            val actual = (userPrefs.getStringSet("etiquetas_custom", emptySet()) ?: emptySet()).toMutableSet()
+            if (actual.none { it.equals(limpia, ignoreCase = true) }) {
+                actual.add(limpia)
+                userPrefs.edit().putStringSet("etiquetas_custom", actual).apply()
+                etiquetasGuardadasUsuario = actual.toList().sorted()
+            }
+        }
 
         var tituloNovela by remember { mutableStateOf("") }
         var sinopsis by remember { mutableStateOf("") }
@@ -510,14 +738,14 @@ fun EscribirScreen(
         if (uriPortadaPendiente != null) {
             AlertDialog(
                 onDismissRequest = { uriPortadaPendiente = null },
-                title = { Text("Permiso de Imagen de Portada") },
-                text = { Text("¿Confirmas que deseas usar esta imagen de tu galería como portada de tu novela?") },
+                title = { Text("Imagen de Portada", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold) },
+                text = { Text("¿Confirmas que deseas usar esta imagen de tu galería como portada?") },
                 confirmButton = {
                     Button(onClick = {
                         val b64 = ImageUtils.uriToCompressedBase64(context, uriPortadaPendiente!!)
                         if (b64.isNotEmpty()) {
                             portadaBase64 = b64
-                            mensajeEstado = "Portada cargada correctamente."
+                            mensajeEstado = "Portada cargada."
                         }
                         uriPortadaPendiente = null
                     }) { Text("Aceptar") }
@@ -528,7 +756,7 @@ fun EscribirScreen(
             )
         }
 
-        val generos = listOf(
+        val generosBase = listOf(
             "Fantasía",
             "Romance",
             "Misterio",
@@ -555,7 +783,10 @@ fun EscribirScreen(
             "Biografía / Memorias",
             "Teatro / Guion"
         )
-        val generosDisponibles = generos.filter { gen ->
+        val todosLosGeneros = remember(generosGuardadosUsuario) {
+            (generosGuardadosUsuario + generosBase).distinctBy { it.lowercase() }
+        }
+        val generosDisponibles = todosLosGeneros.filter { gen ->
             generosSeleccionados.none { it.equals(gen, ignoreCase = true) }
         }
         val coloresPortada = listOf("#5E2D40", "#1E3A5F", "#2E4A3E", "#4A2C5E", "#7A3B2E", "#2C2C2C")
@@ -569,15 +800,20 @@ fun EscribirScreen(
                 .verticalScroll(rememberScrollState())
         ) {
             Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                TextButton(onClick = { creandoNuevaNovela = false }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) {
-                    Text("← Volver al Panel", color = colors.purple, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                TextButton(
+                    onClick = { creandoNuevaNovela = false },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Icon(Icons.Outlined.ArrowBack, contentDescription = null, tint = colors.purple, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Volver al Panel", color = colors.purple, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
             }
 
             Text("Nueva Novela", fontFamily = FontFamily.Serif, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = colors.textDark)
             Spacer(modifier = Modifier.height(10.dp))
 
-            // PORTADA
+            // PORTADA (si hay imagen, no se muestran colores hasta quitarla)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PortadaConTextoSuperpuesto(
                     titulo = tituloNovela.ifBlank { "Tu Título" },
@@ -593,30 +829,34 @@ fun EscribirScreen(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { selectorPortada.launch("image/*") },
+                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(if (portadaBase64.isEmpty()) "Subir imagen de portada" else "Cambiar imagen", fontSize = 12.sp, color = colors.purple)
+                        Text(
+                            if (portadaBase64.isEmpty()) "Subir imagen de portada" else "Cambiar imagen",
+                            fontSize = 12.sp,
+                            color = colors.purple
+                        )
                     }
 
                     if (portadaBase64.isNotEmpty()) {
                         TextButton(onClick = { portadaBase64 = "" }) {
                             Text("Quitar imagen (usar color)", fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
                         }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        coloresPortada.forEach { hex ->
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(parseHexColorSafe(hex, colors.purple))
-                                    .border(2.dp, if (colorPortadaHex == hex) colors.textDark else Color.Transparent, CircleShape)
-                                    .clickable {
-                                        portadaBase64 = ""
-                                        colorPortadaHex = hex
-                                    }
-                            )
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            coloresPortada.forEach { hex ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(parseHexColorSafe(hex, colors.purple))
+                                        .border(2.dp, if (colorPortadaHex == hex) colors.textDark else Color.Transparent, CircleShape)
+                                        .clickable {
+                                            colorPortadaHex = hex
+                                        }
+                                )
+                            }
                         }
                     }
                 }
@@ -624,7 +864,6 @@ fun EscribirScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // 1. TÍTULO Y SINOPSIS ARRIBA
             OutlinedTextField(
                 value = tituloNovela,
                 onValueChange = { tituloNovela = it },
@@ -642,7 +881,7 @@ fun EscribirScreen(
             )
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 2. RECTÁNGULO DE GÉNEROS SELECCIONADOS + LISTA DE GÉNEROS + BOTÓN "+"
+            // GÉNEROS
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -671,7 +910,7 @@ fun EscribirScreen(
                     ) {
                         Icon(
                             imageVector = if (mostrarCampoGeneroExtra) Icons.Outlined.Close else Icons.Outlined.Add,
-                            contentDescription = if (mostrarCampoGeneroExtra) "Cerrar género extra" else "Agregar otro género",
+                            contentDescription = null,
                             tint = if (mostrarCampoGeneroExtra) Color.White else colors.purple,
                             modifier = Modifier.size(16.dp)
                         )
@@ -686,11 +925,10 @@ fun EscribirScreen(
             }
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Rectángulo superior con los géneros seleccionados
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = colors.cardBg,
-                border = BorderStroke(1.2.dp, colors.purple),
+                border = BorderStroke(1.dp, colors.purple),
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp)
@@ -701,7 +939,7 @@ fun EscribirScreen(
                         contentAlignment = Alignment.CenterStart
                     ) {
                         Text(
-                            text = "Toca un género de la lista o agrega uno con +",
+                            text = "Toca un género de la lista o crea uno propio",
                             fontSize = 12.sp,
                             color = colors.textMuted
                         )
@@ -714,20 +952,31 @@ fun EscribirScreen(
                     ) {
                         items(generosSeleccionados) { genSel ->
                             Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = colors.purple.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(16.dp),
+                                color = colors.purple.copy(alpha = 0.14f),
                                 border = BorderStroke(0.8.dp, colors.purple),
                                 modifier = Modifier.clickable {
                                     generosSeleccionados = generosSeleccionados.filter { it != genSel }
                                 }
                             ) {
-                                Text(
-                                    text = "$genSel  ✕",
-                                    fontSize = 12.sp,
-                                    color = colors.purple,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = genSel,
+                                        fontSize = 12.sp,
+                                        color = colors.purple,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Quitar $genSel",
+                                        tint = colors.purple,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -749,14 +998,17 @@ fun EscribirScreen(
                         modifier = Modifier.weight(1f)
                     )
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = colors.purple,
                         modifier = Modifier
                             .size(50.dp)
                             .clickable {
                                 val limpio = generoExtraInput.trim()
-                                if (limpio.isNotEmpty() && generosSeleccionados.none { it.equals(limpio, ignoreCase = true) }) {
-                                    generosSeleccionados = generosSeleccionados + limpio
+                                if (limpio.isNotEmpty()) {
+                                    guardarGeneroUsuario(limpio)
+                                    if (generosSeleccionados.none { it.equals(limpio, ignoreCase = true) }) {
+                                        generosSeleccionados = generosSeleccionados + limpio
+                                    }
                                 }
                                 generoExtraInput = ""
                                 mostrarCampoGeneroExtra = false
@@ -767,12 +1019,12 @@ fun EscribirScreen(
                                 imageVector = Icons.Outlined.Add,
                                 contentDescription = "Confirmar género extra",
                                 tint = Color.White,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = colors.cardBg,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
                         modifier = Modifier
@@ -787,7 +1039,7 @@ fun EscribirScreen(
                                 imageVector = Icons.Outlined.Close,
                                 contentDescription = "Cancelar género extra",
                                 tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
@@ -796,9 +1048,8 @@ fun EscribirScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Lista de todos los géneros disponibles (al tocar uno sube al rectángulo y desaparece de aquí)
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = colors.cardBg,
                 border = BorderStroke(0.8.dp, colors.border),
                 modifier = Modifier
@@ -839,7 +1090,7 @@ fun EscribirScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 3. ETIQUETAS CON RECTÁNGULO Y BOTÓN "+"
+            // ETIQUETAS (guardadas por usuario)
             Text(
                 text = "Etiquetas",
                 fontSize = 13.sp,
@@ -856,19 +1107,22 @@ fun EscribirScreen(
                 OutlinedTextField(
                     value = nuevaEtiquetaInput,
                     onValueChange = { nuevaEtiquetaInput = it },
-                    label = { Text("Añadir etiquetas") },
+                    label = { Text("Añadir etiqueta") },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                     color = colors.purple,
                     modifier = Modifier
                         .size(50.dp)
                         .clickable {
                             val limpia = nuevaEtiquetaInput.trim().removePrefix("#")
-                            if (limpia.isNotEmpty() && listaEtiquetas.none { it.equals(limpia, ignoreCase = true) }) {
-                                listaEtiquetas = listaEtiquetas + limpia
+                            if (limpia.isNotEmpty()) {
+                                guardarEtiquetaUsuario(limpia)
+                                if (listaEtiquetas.none { it.equals(limpia, ignoreCase = true) }) {
+                                    listaEtiquetas = listaEtiquetas + limpia
+                                }
                             }
                             nuevaEtiquetaInput = ""
                         }
@@ -878,8 +1132,34 @@ fun EscribirScreen(
                             imageVector = Icons.Outlined.Add,
                             contentDescription = "Añadir etiqueta",
                             tint = Color.White,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(24.dp)
                         )
+                    }
+                }
+            }
+
+            val sugerenciasEtiquetas = etiquetasGuardadasUsuario.filter { sug ->
+                listaEtiquetas.none { it.equals(sug, ignoreCase = true) }
+            }
+            if (sugerenciasEtiquetas.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(sugerenciasEtiquetas) { sug ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.cardBg,
+                            border = BorderStroke(0.8.dp, colors.border),
+                            modifier = Modifier.clickable {
+                                listaEtiquetas = listaEtiquetas + sug
+                            }
+                        ) {
+                            Text(
+                                text = "+ #$sug",
+                                fontSize = 11.sp,
+                                color = colors.textMuted,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -887,7 +1167,7 @@ fun EscribirScreen(
             if (listaEtiquetas.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                     color = colors.cardBg,
                     border = BorderStroke(0.8.dp, colors.border),
                     modifier = Modifier.fillMaxWidth()
@@ -898,20 +1178,31 @@ fun EscribirScreen(
                     ) {
                         items(listaEtiquetas) { tag ->
                             Surface(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = colors.purple.copy(alpha = 0.14f),
                                 border = BorderStroke(0.8.dp, colors.purple),
                                 modifier = Modifier.clickable {
                                     listaEtiquetas = listaEtiquetas.filter { it != tag }
                                 }
                             ) {
-                                Text(
-                                    text = "#$tag  ✕",
-                                    fontSize = 12.sp,
-                                    color = colors.purple,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "#$tag",
+                                        fontSize = 12.sp,
+                                        color = colors.purple,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Quitar #$tag",
+                                        tint = colors.purple,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -925,7 +1216,6 @@ fun EscribirScreen(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // 4. BOTÓN ESCRIBIR (Manda directo al editor del Capítulo 1)
             Button(
                 onClick = {
                     if (tituloNovela.isBlank()) {
@@ -934,15 +1224,21 @@ fun EscribirScreen(
                     }
 
                     val tagPendiente = nuevaEtiquetaInput.trim().removePrefix("#")
-                    val etiquetasFinales = if (tagPendiente.isNotEmpty() && listaEtiquetas.none { it.equals(tagPendiente, ignoreCase = true) }) {
-                        listaEtiquetas + tagPendiente
+                    val etiquetasFinales = if (tagPendiente.isNotEmpty()) {
+                        guardarEtiquetaUsuario(tagPendiente)
+                        if (listaEtiquetas.none { it.equals(tagPendiente, ignoreCase = true) }) {
+                            listaEtiquetas + tagPendiente
+                        } else listaEtiquetas
                     } else {
                         listaEtiquetas
                     }
 
                     val genExtraPendiente = generoExtraInput.trim()
-                    val listaGenerosFinal = if (genExtraPendiente.isNotEmpty() && generosSeleccionados.none { it.equals(genExtraPendiente, ignoreCase = true) }) {
-                        generosSeleccionados + genExtraPendiente
+                    val listaGenerosFinal = if (genExtraPendiente.isNotEmpty()) {
+                        guardarGeneroUsuario(genExtraPendiente)
+                        if (generosSeleccionados.none { it.equals(genExtraPendiente, ignoreCase = true) }) {
+                            generosSeleccionados + genExtraPendiente
+                        } else generosSeleccionados
                     } else {
                         generosSeleccionados
                     }
@@ -977,12 +1273,12 @@ fun EscribirScreen(
                     )
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = colors.purple),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
             ) {
-                Icon(Icons.Outlined.Edit, contentDescription = null, tint = Color.White)
+                Icon(Icons.Outlined.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Escribir", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
@@ -1009,38 +1305,29 @@ fun EscribirScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        Button(
-            onClick = { creandoNuevaNovela = true },
-            colors = ButtonDefaults.buttonColors(containerColor = colors.purple),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-        ) {
-            Icon(Icons.Outlined.Add, contentDescription = null, tint = Color.White)
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Nueva Novela", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
         Text(
-            text = "Mis Novelas y Borradores (Toca una para abrir)",
+            text = "Mis Novelas y Borradores",
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            color = colors.textDark
+            color = colors.textMuted
         )
 
         Spacer(modifier = Modifier.height(8.dp))
 
         if (misNovelas.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
                 Text("Aún no tienes novelas creadas.", color = colors.textMuted)
             }
         } else {
             LazyColumn(
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 28.dp)
+                contentPadding = PaddingValues(bottom = 12.dp)
             ) {
                 items(misNovelas, key = { it.id }) { nov ->
                     val portadaBmp = remember(nov.portadaBase64) {
@@ -1051,10 +1338,11 @@ fun EscribirScreen(
                         nov.fechaPublicacionProgramada > System.currentTimeMillis() -> "Programada"
                         else -> "Borrador"
                     }
+                    val estadoObraTexto = if (nov.estaTerminada) "Terminada" else "En emisión"
 
                     Surface(
                         color = colors.cardBg,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(0.8.dp, colors.border),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1086,13 +1374,13 @@ fun EscribirScreen(
                                     color = colors.textDark
                                 )
                                 Text(
-                                    text = "$estadoTexto • ${nov.capitulos.size} cap.",
+                                    text = "$estadoTexto  •  ${nov.capitulos.size} cap.  •  $estadoObraTexto",
                                     fontSize = 12.sp,
                                     color = colors.purple
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "♥ ${nov.meGusta} Likes • 👁 ${nov.vistas} Vistas • 💬 ${nov.totalComentarios} Comentarios",
+                                    text = "${nov.meGusta} me gusta  •  ${nov.vistas} lecturas  •  ${nov.totalComentarios} comentarios",
                                     fontSize = 11.sp,
                                     color = colors.textMuted
                                 )
@@ -1114,5 +1402,22 @@ fun EscribirScreen(
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Button(
+            onClick = { creandoNuevaNovela = true },
+            colors = ButtonDefaults.buttonColors(containerColor = colors.purple),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+        ) {
+            Icon(Icons.Outlined.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Nueva Novela", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
     }
 }

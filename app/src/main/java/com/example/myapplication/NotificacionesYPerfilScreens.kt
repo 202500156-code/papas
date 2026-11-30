@@ -2,6 +2,7 @@ package com.example.myapplication
 
 import android.content.Context
 import android.net.Uri
+import android.util.Patterns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,6 +41,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.myapplication.ui.theme.LocalReadwoodColors
 
+private fun esEnlaceWebValido(raw: String): Boolean {
+    val limpio = raw.trim()
+    if (!limpio.startsWith("http://", ignoreCase = true) &&
+        !limpio.startsWith("https://", ignoreCase = true)
+    ) {
+        return false
+    }
+    return Patterns.WEB_URL.matcher(limpio).matches() && limpio.contains(".")
+}
+
 @Composable
 fun NotificacionesScreen(
     notificaciones: List<NotificacionItem>,
@@ -68,7 +79,7 @@ fun NotificacionesScreen(
                 modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 30.dp)
             ) {
                 Text(
-                    text = "← Volver",
+                    text = "Volver",
                     color = colors.purple,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
@@ -155,6 +166,7 @@ fun PerfilScreen(
     var mostrarAjustes by remember { mutableStateOf(false) }
     var mostrarSelectorBanner by remember { mutableStateOf(false) }
     var nuevaRedInput by remember { mutableStateOf("") }
+    var errorEnlaceRed by remember { mutableStateOf("") }
     var listaEnlacesTemp by remember(usuario.enlacesRedes) { mutableStateOf(usuario.enlacesRedes) }
     var mostrarCorreoTemp by remember(usuario.mostrarCorreoPublico) { mutableStateOf(usuario.mostrarCorreoPublico) }
     var notifsSilenciadas by remember { mutableStateOf(NotificationHelper.estaSilenciado(context)) }
@@ -301,6 +313,7 @@ fun PerfilScreen(
                             selectorGaleriaBanner.launch("image/*")
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = colors.purple),
+                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Outlined.Add, contentDescription = null, tint = Color.White)
@@ -325,7 +338,6 @@ fun PerfilScreen(
             .background(colors.bg)
             .verticalScroll(rememberScrollState())
     ) {
-        // Banner de fondo más grande (215.dp / 175.dp) + Avatar
         Box(modifier = Modifier.fillMaxWidth().height(215.dp)) {
             Box(
                 modifier = Modifier
@@ -342,12 +354,23 @@ fun PerfilScreen(
                     color = Color.Black.copy(alpha = 0.45f),
                     modifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
                 ) {
-                    Text(
-                        text = "🎨 Cambiar fondo",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Cambiar fondo",
+                            color = Color.White,
+                            fontSize = 11.sp
+                        )
+                    }
                 }
             }
 
@@ -375,7 +398,7 @@ fun PerfilScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(usuario.usuario, fontFamily = FontFamily.Serif, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.textDark)
                     Text(
-                        text = "${usuariosQueSigo.size} usuarios seguidos • ${misNovelas.size} novelas",
+                        text = "${usuariosQueSigo.size} usuarios seguidos  •  ${misNovelas.size} novelas",
                         fontSize = 12.sp,
                         color = colors.textMuted
                     )
@@ -393,7 +416,7 @@ fun PerfilScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
                     color = colors.cardBg,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(0.8.dp, colors.border),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -429,27 +452,48 @@ fun PerfilScreen(
 
                         HorizontalDivider(color = colors.border)
 
-                        Text("Redes Sociales", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textDark)
+                        Text("Redes Sociales (solo enlaces http:// o https://)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colors.textDark)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
                                 value = nuevaRedInput,
-                                onValueChange = { nuevaRedInput = it },
-                                placeholder = { Text("Ej. https://miweb.com o @usuario", fontSize = 12.sp) },
+                                onValueChange = {
+                                    nuevaRedInput = it
+                                    if (errorEnlaceRed.isNotEmpty()) errorEnlaceRed = ""
+                                },
+                                placeholder = { Text("https://instagram.com/usuario", fontSize = 12.sp) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Button(
+                                shape = RoundedCornerShape(8.dp),
                                 onClick = {
-                                    if (nuevaRedInput.isNotBlank()) {
-                                        listaEnlacesTemp = listaEnlacesTemp + nuevaRedInput.trim()
+                                    val enlace = nuevaRedInput.trim()
+                                    if (enlace.isBlank()) {
+                                        errorEnlaceRed = "Escribe un enlace antes de añadir."
+                                    } else if (!esEnlaceWebValido(enlace)) {
+                                        errorEnlaceRed = "El enlace debe iniciar con http:// o https:// y ser una URL válida."
+                                    } else if (listaEnlacesTemp.any { it.equals(enlace, ignoreCase = true) }) {
+                                        errorEnlaceRed = "Este enlace ya está en tu lista."
+                                    } else {
+                                        listaEnlacesTemp = listaEnlacesTemp + enlace
                                         nuevaRedInput = ""
+                                        errorEnlaceRed = ""
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.purple)
                             ) {
-                                Text("+", color = Color.White, fontWeight = FontWeight.Bold)
+                                Icon(Icons.Outlined.Add, contentDescription = "Añadir enlace", tint = Color.White)
                             }
+                        }
+
+                        if (errorEnlaceRed.isNotEmpty()) {
+                            Text(
+                                text = errorEnlaceRed,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
 
                         listaEnlacesTemp.forEachIndexed { idx, link ->
@@ -458,7 +502,7 @@ fun PerfilScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("🔗 $link", fontSize = 12.sp, color = colors.purple, modifier = Modifier.weight(1f))
+                                Text(link, fontSize = 12.sp, color = colors.purple, modifier = Modifier.weight(1f))
                                 IconButton(
                                     onClick = { listaEnlacesTemp = listaEnlacesTemp.filterIndexed { i, _ -> i != idx } },
                                     modifier = Modifier.size(28.dp)
@@ -470,14 +514,34 @@ fun PerfilScreen(
 
                         Button(
                             onClick = {
-                                FirestoreService.actualizarEnlacesYCorreoPublico(usuario.id, listaEnlacesTemp, mostrarCorreoTemp)
+                                val pendiente = nuevaRedInput.trim()
+                                if (pendiente.isNotEmpty()) {
+                                    if (!esEnlaceWebValido(pendiente)) {
+                                        errorEnlaceRed = "Corrige el enlace pendiente: debe empezar con http:// o https://."
+                                        return@Button
+                                    }
+                                    if (listaEnlacesTemp.none { it.equals(pendiente, ignoreCase = true) }) {
+                                        listaEnlacesTemp = listaEnlacesTemp + pendiente
+                                    }
+                                    nuevaRedInput = ""
+                                }
+
+                                val enlacesValidos = listaEnlacesTemp.filter { esEnlaceWebValido(it) }
+                                if (enlacesValidos.size != listaEnlacesTemp.size) {
+                                    errorEnlaceRed = "Todos los enlaces deben empezar con http:// o https://."
+                                    return@Button
+                                }
+
+                                errorEnlaceRed = ""
+                                FirestoreService.actualizarEnlacesYCorreoPublico(usuario.id, enlacesValidos, mostrarCorreoTemp)
                                 mensajePerfil = "Cambios guardados."
                                 mostrarAjustes = false
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = colors.purple),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Guardar Cambios", color = Color.White)
+                            Text("Guardar Cambios", color = Color.White, fontWeight = FontWeight.Bold)
                         }
 
                         HorizontalDivider(color = colors.border)
@@ -485,6 +549,7 @@ fun PerfilScreen(
                         OutlinedButton(
                             onClick = onCerrarSesion,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Cerrar Sesión", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
@@ -497,7 +562,7 @@ fun PerfilScreen(
 
             Surface(
                 color = colors.cardBg,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(0.8.dp, colors.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -551,7 +616,7 @@ fun PerfilScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                         Text(
-                                            text = "Ver gráficas →",
+                                            text = "Ver gráficas",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = colors.purple
@@ -559,13 +624,13 @@ fun PerfilScreen(
                                     }
 
                                     Text(
-                                        text = "$capsPublicados/$totalCaps cap. • ♥ ${nov.corazones} • 👍 ${nov.meGusta} • 👎 ${nov.noMeGusta} • 👁 ${nov.vistas} • 💬 ${nov.totalComentarios}",
-                                        fontSize = 12.sp,
+                                        text = "$capsPublicados/$totalCaps cap.  •  ${nov.corazones} corazones  •  ${nov.meGusta} me gusta  •  ${nov.vistas} lecturas  •  ${nov.totalComentarios} comentarios",
+                                        fontSize = 11.sp,
                                         color = colors.textMuted
                                     )
 
                                     HorizontalDivider(
-                                        thickness = 2.5.dp,
+                                        thickness = 2.dp,
                                         color = colors.purple
                                     )
                                 }
@@ -588,13 +653,14 @@ fun PerfilScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     usuario.enlacesRedes.forEach { enlace ->
                         Text(
-                            text = "🔗 $enlace",
+                            text = enlace,
                             fontSize = 13.sp,
                             color = colors.purple,
                             textDecoration = TextDecoration.Underline,
                             modifier = Modifier.clickable {
-                                val url = if (enlace.startsWith("http://") || enlace.startsWith("https://")) enlace else "https://$enlace"
-                                try { uriHandler.openUri(url) } catch (_: Exception) {}
+                                if (esEnlaceWebValido(enlace)) {
+                                    try { uriHandler.openUri(enlace) } catch (_: Exception) {}
+                                }
                             }
                         )
                     }
@@ -638,7 +704,7 @@ fun EstadisticasDetalleNovelaScreen(
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
             modifier = Modifier.padding(top = 6.dp)
         ) {
-            Text("← Volver a Perfil", color = colors.purple, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("Volver a Perfil", color = colors.purple, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
 
         Column {
@@ -650,30 +716,30 @@ fun EstadisticasDetalleNovelaScreen(
                 color = colors.textDark
             )
             Text(
-                text = "Por ${novela.autor} • ${novela.capitulos.size} capítulo(s) • Actualización en vivo",
+                text = "Por ${novela.autor}  •  ${novela.capitulos.size} capítulo(s)  •  Actualización en vivo",
                 fontSize = 12.sp,
                 color = colors.purple
             )
         }
 
         TarjetaGraficaLineaSimple(
-            titulo = "Corazones (♥ ${novela.corazones} en total)",
+            titulo = "Corazones (${novela.corazones} en total)",
             valores = datosCorazones,
             colorLinea = Color(0xFFE91E63),
-            pieDetalle = capitulos.joinToString(" • ") { "Cap. ${it.numero} (${it.corazones})" }
+            pieDetalle = capitulos.joinToString("  •  ") { "Cap. ${it.numero} (${it.corazones})" }
         )
 
         Surface(
             color = colors.cardBg,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(10.dp),
             border = BorderStroke(0.8.dp, colors.border),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Likes vs Dislikes", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.textDark)
+                Text("Me gusta vs No me gusta", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.textDark)
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text("• Likes: ${novela.meGusta} (Línea Azul)", fontSize = 12.sp, color = Color(0xFF1E88E5), fontWeight = FontWeight.SemiBold)
-                    Text("• Dislikes: ${novela.noMeGusta} (Línea Roja)", fontSize = 12.sp, color = Color(0xFFE53935), fontWeight = FontWeight.SemiBold)
+                    Text("Me gusta: ${novela.meGusta} (Azul)", fontSize = 12.sp, color = Color(0xFF1E88E5), fontWeight = FontWeight.SemiBold)
+                    Text("No me gusta: ${novela.noMeGusta} (Rojo)", fontSize = 12.sp, color = Color(0xFFE53935), fontWeight = FontWeight.SemiBold)
                 }
                 LienzoGraficaLineas(
                     series = listOf(
@@ -683,7 +749,7 @@ fun EstadisticasDetalleNovelaScreen(
                     etiquetas = etiquetasCaps
                 )
                 Text(
-                    text = capitulos.joinToString(" • ") { "Cap. ${it.numero} (👍${it.meGusta} / 👎${it.noMeGusta})" },
+                    text = capitulos.joinToString("  •  ") { "Cap. ${it.numero} (${it.meGusta} / ${it.noMeGusta})" },
                     fontSize = 11.sp,
                     color = colors.textMuted
                 )
@@ -691,17 +757,17 @@ fun EstadisticasDetalleNovelaScreen(
         }
 
         TarjetaGraficaLineaSimple(
-            titulo = "Comentarios (💬 ${novela.totalComentarios} en total)",
+            titulo = "Comentarios (${novela.totalComentarios} en total)",
             valores = datosComentarios,
             colorLinea = Color(0xFF8E44AD),
-            pieDetalle = capitulos.joinToString(" • ") { "Cap. ${it.numero} (${it.comentariosCount})" }
+            pieDetalle = capitulos.joinToString("  •  ") { "Cap. ${it.numero} (${it.comentariosCount})" }
         )
 
         TarjetaGraficaLineaSimple(
-            titulo = "Vistas Completas (👁 ${novela.vistas} en total)",
+            titulo = "Lecturas Completas (${novela.vistas} en total)",
             valores = datosVistas,
             colorLinea = Color(0xFF2E7D32),
-            pieDetalle = capitulos.joinToString(" • ") { "Cap. ${it.numero} (${it.vistas})" }
+            pieDetalle = capitulos.joinToString("  •  ") { "Cap. ${it.numero} (${it.vistas})" }
         )
 
         Spacer(modifier = Modifier.height(24.dp))
@@ -718,7 +784,7 @@ private fun TarjetaGraficaLineaSimple(
     val colors = LocalReadwoodColors.current
     Surface(
         color = colors.cardBg,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         border = BorderStroke(0.8.dp, colors.border),
         modifier = Modifier.fillMaxWidth()
     ) {

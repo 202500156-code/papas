@@ -498,13 +498,16 @@ object FirestoreService {
         capituloId: String,
         usuarioId: String,
         tipo: String,
+        usuarioNombre: String = "Alguien",
         onAviso: (String) -> Unit
     ) {
         val docRef = db.collection("novelas").document(novela.id)
         db.runTransaction { transaction ->
             val snap = transaction.get(docRef)
             @Suppress("UNCHECKED_CAST")
-            val rawCaps = snap.get("capitulos") as? List<CapituloMap> ?: return@runTransaction
+            val rawCaps = snap.get("capitulos") as? List<CapituloMap> ?: return@runTransaction false
+            var seAgregoReaccionPositiva = false
+
             val nuevosCaps = rawCaps.map { c ->
                 val mutable = c.toMutableMap()
                 if (c["id"] == capituloId) {
@@ -517,18 +520,26 @@ object FirestoreService {
 
                     when (tipo) {
                         "CORAZON" -> {
-                            if (usuarioId in corazones) corazones.remove(usuarioId) else corazones.add(usuarioId)
+                            if (usuarioId in corazones) {
+                                corazones.remove(usuarioId)
+                            } else {
+                                corazones.add(usuarioId)
+                                seAgregoReaccionPositiva = true
+                            }
                         }
                         "LIKE" -> {
-                            if (usuarioId in likes) likes.remove(usuarioId)
-                            else {
+                            if (usuarioId in likes) {
+                                likes.remove(usuarioId)
+                            } else {
                                 likes.add(usuarioId)
                                 dislikes.remove(usuarioId)
+                                seAgregoReaccionPositiva = true
                             }
                         }
                         "DISLIKE" -> {
-                            if (usuarioId in dislikes) dislikes.remove(usuarioId)
-                            else {
+                            if (usuarioId in dislikes) {
+                                dislikes.remove(usuarioId)
+                            } else {
                                 dislikes.add(usuarioId)
                                 likes.remove(usuarioId)
                             }
@@ -545,13 +556,21 @@ object FirestoreService {
                 mutable
             }
             transaction.update(docRef, "capitulos", nuevosCaps)
-        }.addOnSuccessListener {
+            seAgregoReaccionPositiva
+        }.addOnSuccessListener { seAgrego ->
+            if (seAgrego == true && novela.autorId != usuarioId) {
+                val accion = if (tipo == "CORAZON") "❤️ le encantó" else "👍 le gustó"
+                crearNotificacion(
+                    usuarioDestinoId = novela.autorId,
+                    mensaje = "A $usuarioNombre $accion un capítulo de '${novela.titulo}'."
+                )
+            }
             onAviso("Reacción actualizada")
         }
     }
 
     // =========================================================================
-    // COMENTARIOS EN CAPÍTULOS
+    // COMENTARIOS Y RESPUESTAS EN CAPÍTULOS
     // =========================================================================
 
     fun escucharComentarios(
@@ -572,9 +591,13 @@ object FirestoreService {
                         usuarioId = doc.getString("usuarioId") ?: "",
                         usuarioNombre = doc.getString("usuarioNombre") ?: "",
                         usuarioFotoBase64 = doc.getString("usuarioFotoBase64") ?: "",
-                        texto = doc.getString("texto") ?: ""
+                        texto = doc.getString("texto") ?: "",
+                        fecha = doc.getString("fecha") ?: "",
+                        timestamp = doc.getLong("timestamp") ?: 0L,
+                        comentarioPadreId = doc.getString("comentarioPadreId") ?: "",
+                        respondiendoAUsuario = doc.getString("respondiendoAUsuario") ?: ""
                     )
-                }
+                }.sortedBy { it.timestamp }
                 onCambio(lista)
             }
     }
@@ -583,7 +606,8 @@ object FirestoreService {
         novela: Novela,
         capituloId: String,
         usuario: UsuarioPerfil,
-        texto: String
+        texto: String,
+        comentarioPadre: ComentarioItem? = null
     ) {
         val limpio = texto.trim()
         if (limpio.isEmpty()) return
@@ -599,7 +623,10 @@ object FirestoreService {
             "usuarioNombre" to usuario.usuario,
             "usuarioFotoBase64" to usuario.fotoBase64,
             "texto" to limpio,
-            "fecha" to fechaActualTexto()
+            "fecha" to fechaActualTexto(),
+            "timestamp" to System.currentTimeMillis(),
+            "comentarioPadreId" to (comentarioPadre?.id ?: ""),
+            "respondiendoAUsuario" to (comentarioPadre?.usuarioNombre ?: "")
         )
 
         docCom.set(data).addOnSuccessListener {
@@ -619,7 +646,16 @@ object FirestoreService {
                 tx.update(docNov, "capitulos", nuevosCaps)
             }
 
-            if (novela.autorId != usuario.id) {
+            // 1. Notificar al autor del comentario padre si es una respuesta
+            if (comentarioPadre != null && comentarioPadre.usuarioId != usuario.id) {
+                crearNotificacion(
+                    usuarioDestinoId = comentarioPadre.usuarioId,
+                    mensaje = "${usuario.usuario} respondió a tu comentario en '${novela.titulo}': \"${limpio.take(40)}\""
+                )
+            }
+
+            // 2. Notificar al autor de la obra (si no es él mismo y no fue ya notificado como comentario padre)
+            if (novela.autorId != usuario.id && novela.autorId != comentarioPadre?.usuarioId) {
                 crearNotificacion(
                     usuarioDestinoId = novela.autorId,
                     mensaje = "${usuario.usuario} comentó en '${novela.titulo}': \"${limpio.take(40)}\""
@@ -785,19 +821,26 @@ object FirestoreService {
     // COMUNIDAD Y NOTIFICACIONES
     // =========================================================================
 
-    fun escucharComunidad(
-        usuarioActualId: String = "",
-        onCambio: (List<PublicacionComunidad>) -> Unit
-    ): ListenerRegistration {
+    fun escucharComunidad(usuarioActualId: String, onCambio: (List<PublicacionComunidad>) -> Unit): ListenerRegistration {
         return db.collection("comunidad")
             .orderBy("timestamp", Query.Direction.DESCENDING)
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
                 val ahora = System.currentTimeMillis()
                 val lista = snap.documents.mapNotNull { doc ->
+                    if (!doc.exists()) return@mapNotNull null
                     val autorId = doc.getString("autorId") ?: ""
-                    val timestampPub = doc.getLong("timestamp") ?: 0L
-                    if (timestampPub > ahora && autorId != usuarioActualId) return@mapNotNull null
+                    val timestamp = doc.getLong("timestamp") ?: 0L
+
+                    // Si está programada a futuro, solo la ve su autor hasta que llegue la hora
+                    if (timestamp > ahora && autorId != usuarioActualId) return@mapNotNull null
+
+                    @Suppress("UNCHECKED_CAST")
+                    val uCorazon = doc.get("usuariosCorazon") as? List<String> ?: emptyList()
+                    @Suppress("UNCHECKED_CAST")
+                    val uLike = doc.get("usuariosLike") as? List<String> ?: emptyList()
+                    @Suppress("UNCHECKED_CAST")
+                    val uAplauso = doc.get("usuariosAplauso") as? List<String> ?: emptyList()
 
                     PublicacionComunidad(
                         id = doc.id,
@@ -806,14 +849,61 @@ object FirestoreService {
                         autorFotoBase64 = doc.getString("autorFotoBase64") ?: "",
                         mensaje = doc.getString("mensaje") ?: "",
                         imagenBase64 = doc.getString("imagenBase64") ?: "",
+                        timestamp = timestamp,
                         novelaProgramadaId = doc.getString("novelaProgramadaId") ?: "",
                         novelaProgramadaTitulo = doc.getString("novelaProgramadaTitulo") ?: "",
                         fechaLanzamiento = doc.getLong("fechaLanzamiento") ?: 0L,
-                        timestamp = timestampPub
+                        usuariosCorazon = uCorazon,
+                        usuariosLike = uLike,
+                        usuariosAplauso = uAplauso
                     )
                 }
                 onCambio(lista)
             }
+    }
+
+    fun reaccionarPublicacionComunidad(
+        postId: String,
+        usuarioId: String,
+        tipoReaccion: String,
+        usuarioNombre: String = "Alguien"
+    ) {
+        val campo = when (tipoReaccion) {
+            "corazon" -> "usuariosCorazon"
+            "like" -> "usuariosLike"
+            else -> "usuariosAplauso"
+        }
+        val postRef = db.collection("comunidad").document(postId)
+        db.runTransaction { tx ->
+            val snap = tx.get(postRef)
+            val autorId = snap.getString("autorId") ?: ""
+            if (autorId == usuarioId) return@runTransaction null
+
+            @Suppress("UNCHECKED_CAST")
+            val listaActual = (snap.get(campo) as? List<String>)?.toMutableList() ?: mutableListOf()
+            val seAgrego: Boolean
+            if (listaActual.contains(usuarioId)) {
+                listaActual.remove(usuarioId)
+                seAgrego = false
+            } else {
+                listaActual.add(usuarioId)
+                seAgrego = true
+            }
+            tx.update(postRef, campo, listaActual)
+            Pair(seAgrego, autorId)
+        }.addOnSuccessListener { res ->
+            if (res != null && res.first) {
+                val emoji = when (tipoReaccion) {
+                    "corazon" -> "❤️"
+                    "like" -> "👍"
+                    else -> "👏"
+                }
+                crearNotificacion(
+                    usuarioDestinoId = res.second,
+                    mensaje = "$usuarioNombre reaccionó con $emoji a tu publicación en Comunidad."
+                )
+            }
+        }
     }
 
     fun publicarEnComunidad(
@@ -843,6 +933,7 @@ object FirestoreService {
     }
 
     private fun crearNotificacion(usuarioDestinoId: String, mensaje: String) {
+        if (usuarioDestinoId.isBlank()) return
         val docRef = db.collection("notificaciones").document()
         val data = hashMapOf(
             "id" to docRef.id,
@@ -850,9 +941,35 @@ object FirestoreService {
             "mensaje" to mensaje,
             "fecha" to fechaActualTexto(),
             "leida" to false,
-            "oculta" to false
+            "oculta" to false,
+            "notificadaSistema" to false
         )
         docRef.set(data)
+    }
+
+    fun iniciarMonitorNotificacionesSistema(
+        context: android.content.Context,
+        usuarioId: String
+    ): ListenerRegistration {
+        return db.collection("notificaciones")
+            .whereEqualTo("usuarioDestinoId", usuarioId)
+            .whereEqualTo("notificadaSistema", false)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                for (doc in snap.documents) {
+                    val mensaje = doc.getString("mensaje") ?: continue
+                    val notifId = doc.id.hashCode()
+
+                    NotificationHelper.mostrarNotificacionSistema(
+                        context = context,
+                        titulo = "Readwood",
+                        mensaje = mensaje,
+                        idUnico = notifId
+                    )
+
+                    doc.reference.update("notificadaSistema", true)
+                }
+            }
     }
 
     fun escucharNotificacionesActivas(

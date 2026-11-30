@@ -84,21 +84,26 @@ data class PublicacionComunidad(
     val autorFotoBase64: String = "",
     val mensaje: String = "",
     val imagenBase64: String = "",
+    val timestamp: Long = 0L,
     val novelaProgramadaId: String = "",
     val novelaProgramadaTitulo: String = "",
     val fechaLanzamiento: Long = 0L,
-    val timestamp: Long = System.currentTimeMillis()
+    val usuariosCorazon: List<String> = emptyList(),
+    val usuariosLike: List<String> = emptyList(),
+    val usuariosAplauso: List<String> = emptyList()
 )
 
-data class ComentarioItem(
+data class Comentario(
     val id: String = "",
     val novelaId: String = "",
-    val capituloId: String = "",
-    val usuarioId: String = "",
-    val usuarioNombre: String = "",
-    val usuarioFotoBase64: String = "",
+    val autorId: String = "",
+    val autorNombre: String = "",
+    val autorFotoBase64: String = "",
     val texto: String = "",
-    val timestamp: Long = System.currentTimeMillis()
+    val fecha: String = "",
+    val timestamp: Long = System.currentTimeMillis(),
+    val comentarioPadreId: String = "", // Vacío si es comentario principal; ID del padre si es respuesta
+    val respondiendoAUsuario: String = "" // Nombre del usuario al que se le responde
 )
 
 data class ReporteItem(
@@ -119,4 +124,17 @@ data class NotificacionItem(
     val fecha: String = "Ahora",
     val leida: Boolean = false,
     val eliminada: Boolean = false
+)
+data class ComentarioItem(
+    val id: String = "",
+    val novelaId: String = "",
+    val capituloId: String = "",
+    val usuarioId: String = "",
+    val usuarioNombre: String = "",
+    val usuarioFotoBase64: String = "",
+    val texto: String = "",
+    val fecha: String = "",
+    val timestamp: Long = 0L,
+    val comentarioPadreId: String = "",
+    val respondiendoAUsuario: String = ""
 )

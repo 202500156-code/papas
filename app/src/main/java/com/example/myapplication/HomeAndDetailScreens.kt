@@ -1,6 +1,8 @@
 package com.example.myapplication
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -37,19 +39,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.myapplication.ui.theme.LocalReadwoodColors
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import java.text.SimpleDateFormat
+import androidx.compose.ui.draw.rotate
 
 @Composable
 fun IconoBocinaReporte(
@@ -125,6 +128,33 @@ fun IconoOjoVisibilidad(
             )
         }
     }
+}
+
+private data class ComentarioHiloParsed(
+    val respondidoA: String?,
+    val citaOriginal: String?,
+    val textoLimpio: String
+)
+
+private fun parsearComentarioHilo(raw: String): ComentarioHiloParsed {
+    val regex = Regex("""^\[REPLY:([^:\]]+):([^\]]*)\]\n?""")
+    val match = regex.find(raw)
+    return if (match != null) {
+        ComentarioHiloParsed(
+            respondidoA = match.groupValues[1],
+            citaOriginal = match.groupValues[2].takeIf { it.isNotBlank() },
+            textoLimpio = raw.removeRange(match.range)
+        )
+    } else {
+        ComentarioHiloParsed(null, null, raw)
+    }
+}
+
+private fun construirComentarioHilo(respondidoA: String?, citaOriginal: String?, texto: String): String {
+    if (respondidoA.isNullOrBlank()) return texto
+    val autorSan = respondidoA.replace(":", " ").replace("]", "")
+    val citaSan = (citaOriginal ?: "").replace(":", " ").replace("]", "").replace("\n", " ").take(65)
+    return "[REPLY:$autorSan:$citaSan]\n$texto"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -315,7 +345,7 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
                 ) {
                     Text(
-                        text = "Aún no hay novelas publicadas en este género. ¡Sé el primero en crear una desde la pestaña Escribir!",
+                        text = "Aún no hay novelas publicadas en este género. Crea la primera desde la pestaña Escribir.",
                         color = colors.textMuted,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(16.dp)
@@ -374,7 +404,7 @@ fun HomeScreen(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                     Text(
-                                                        text = "Cap. ${rel.capituloActual} • ${rel.progresoPorcentaje}%",
+                                                        text = "Cap. ${rel.capituloActual}  •  ${rel.progresoPorcentaje}%",
                                                         fontSize = 11.sp,
                                                         color = colors.textMuted
                                                     )
@@ -406,6 +436,7 @@ fun HomeScreen(
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     items(novelasRecomendadas, key = { "rec_${it.id}" }) { novRec ->
                                         val portRec = remember(novRec.portadaBase64) { ImageUtils.base64ToImageBitmap(novRec.portadaBase64) }
+                                        val primerTemaRec = novRec.categoria.split("/").firstOrNull()?.trim().orEmpty()
                                         Surface(
                                             color = colors.cardBg,
                                             shape = RoundedCornerShape(10.dp),
@@ -438,10 +469,11 @@ fun HomeScreen(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
-                                                    text = novRec.categoria,
+                                                    text = primerTemaRec,
                                                     fontSize = 10.sp,
                                                     color = colors.purple,
-                                                    maxLines = 1
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
@@ -463,7 +495,6 @@ fun HomeScreen(
                         items(resultadosUsuarios, key = { "user_${it.id}" }) { uItem ->
                             val loSigo = usuariosQueSigo.any { it.seguidoId == uItem.id }
                             val fotoUser = remember(uItem.fotoBase64) { ImageUtils.base64ToImageBitmap(uItem.fotoBase64) }
-                            val esMiUsuario = uItem.id == usuario.id
                             Surface(
                                 color = colors.cardBg,
                                 shape = RoundedCornerShape(10.dp),
@@ -475,7 +506,6 @@ fun HomeScreen(
                                 Row(
                                     modifier = Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
-
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -493,10 +523,19 @@ fun HomeScreen(
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(uItem.usuario, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.textDark)
+                                        Text(
+                                            text = uItem.usuario,
+                                            fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 16.sp,
+                                            color = colors.textDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         Text("Ver perfil, obras y enlaces", fontSize = 11.sp, color = colors.textMuted)
                                     }
                                     OutlinedButton(
+                                        shape = RoundedCornerShape(8.dp),
                                         onClick = { FirestoreService.seguirODejarDeSeguirUsuario(usuario, uItem, loSigo) }
                                     ) {
                                         Text(if (loSigo) "Siguiendo" else "Seguir", color = colors.purple, fontSize = 12.sp)
@@ -521,6 +560,18 @@ fun HomeScreen(
 
                     items(filtradas, key = { it.id }) { novela ->
                         val portadaBmp = remember(novela.portadaBase64) { ImageUtils.base64ToImageBitmap(novela.portadaBase64) }
+                        val listaTemas = remember(novela.categoria) {
+                            novela.categoria.split("/").map { it.trim() }.filter { it.isNotEmpty() }
+                        }
+                        val temasPreview = remember(listaTemas) {
+                            val base = listaTemas.take(2).joinToString(" • ").uppercase()
+                            val extra = if (listaTemas.size > 2) " +${listaTemas.size - 2}" else ""
+                            "$base$extra"
+                        }
+                        val sinopsisCompacta = remember(novela.sinopsis) {
+                            novela.sinopsis.replace(Regex("\\s+"), " ").trim()
+                        }
+
                         Surface(
                             color = colors.cardBg,
                             shape = RoundedCornerShape(10.dp),
@@ -544,7 +595,14 @@ fun HomeScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
 
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(novela.categoria.uppercase(), fontSize = 10.sp, color = colors.purple, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = temasPreview,
+                                        fontSize = 10.sp,
+                                        color = colors.purple,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
                                         color = if (novela.estaTerminada) Color(0xFF2E7D32).copy(alpha = 0.14f) else colors.purple.copy(alpha = 0.14f),
@@ -555,29 +613,49 @@ fun HomeScreen(
                                         modifier = Modifier.padding(top = 4.dp)
                                     ) {
                                         Text(
-                                            text = if (novela.estaTerminada) "✓ TERMINADA" else "⏳ EN EMISIÓN",
+                                            text = if (novela.estaTerminada) "TERMINADA" else "EN EMISIÓN",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (novela.estaTerminada) Color(0xFF2E7D32) else colors.purple,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
-                                    Text(novela.titulo, fontFamily = FontFamily.Serif, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.textDark)
+                                    Text(
+                                        text = novela.titulo,
+                                        fontFamily = FontFamily.Serif,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textDark,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Text(
                                         text = "Por ${novela.autor}",
                                         fontSize = 12.sp,
                                         color = colors.purple,
                                         fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.clickable { onAbrirPerfilAutor(novela.autorId) }
                                     )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(novela.sinopsis, fontSize = 12.sp, color = colors.textDark, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    if (sinopsisCompacta.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = sinopsisCompacta,
+                                            fontSize = 12.sp,
+                                            color = colors.textDark,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = "♥ ${novela.corazones}  •  👍 ${novela.meGusta}  •  👎 ${novela.noMeGusta}  •  👁 ${novela.vistas}  •  💬 ${novela.totalComentarios}",
+                                        text = "${novela.corazones} corazones  •  ${novela.meGusta} me gusta  •  ${novela.vistas} lecturas  •  ${novela.totalComentarios} comentarios",
                                         fontSize = 10.sp,
-                                        color = colors.purple,
-                                        fontWeight = FontWeight.SemiBold
+                                        color = colors.textMuted,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -696,7 +774,7 @@ fun PerfilPublicoAutorScreen(
                             color = Color.Black.copy(alpha = 0.45f),
                             modifier = Modifier.clickable { onVolver() }
                         ) {
-                            Text("← Volver", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                            Text("Volver", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
                         }
                         if (!esMiPropioPerfil) {
                             Surface(
@@ -743,7 +821,7 @@ fun PerfilPublicoAutorScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(autor.usuario, fontFamily = FontFamily.Serif, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.textDark)
                         if (autor.mostrarCorreoPublico && autor.correo.isNotBlank()) {
-                            Text("✉ ${autor.correo}", fontSize = 12.sp, color = colors.purple)
+                            Text("Correo: ${autor.correo}", fontSize = 12.sp, color = colors.purple)
                         }
                     }
 
@@ -751,10 +829,11 @@ fun PerfilPublicoAutorScreen(
                         Button(
                             onClick = { FirestoreService.seguirODejarDeSeguirUsuario(usuarioActual, autor, yaLoSigo) },
                             colors = ButtonDefaults.buttonColors(containerColor = if (yaLoSigo) colors.cardBg else colors.purple),
-                            border = if (yaLoSigo) BorderStroke(1.dp, colors.purple) else null
+                            border = if (yaLoSigo) BorderStroke(1.dp, colors.purple) else null,
+                            shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
-                                text = if (yaLoSigo) "✓ Siguiendo" else "+ Seguir",
+                                text = if (yaLoSigo) "Siguiendo" else "Seguir",
                                 color = if (yaLoSigo) colors.purple else Color.White,
                                 fontWeight = FontWeight.Bold
                             )
@@ -792,7 +871,7 @@ fun PerfilPublicoAutorScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(nov.titulo, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colors.textDark)
-                                    Text("${nov.categoria} • ${nov.capitulos.size} cap(s)", fontSize = 11.sp, color = colors.purple)
+                                    Text("${nov.categoria}  •  ${nov.capitulos.size} cap(s)", fontSize = 11.sp, color = colors.purple)
                                     Text(nov.sinopsis, fontSize = 12.sp, color = colors.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
@@ -820,7 +899,7 @@ fun PerfilPublicoAutorScreen(
                                     }
                             ) {
                                 Text(
-                                    text = "🔗 $enlace",
+                                    text = enlace,
                                     fontSize = 13.sp,
                                     color = colors.purple,
                                     textDecoration = TextDecoration.Underline,
@@ -887,6 +966,15 @@ fun ComunidadScreen(
     var mensajeErrorComunidad by remember { mutableStateOf("") }
     var ahoraMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
+    // Estados para editar y eliminar publicaciones propias
+    var postEditando by remember { mutableStateOf<PublicacionComunidad?>(null) }
+    var textoEditado by remember { mutableStateOf("") }
+    var imagenEditadaBase64 by remember { mutableStateOf("") }
+    var guardandoEdicion by remember { mutableStateOf(false) }
+
+    var postAEliminar by remember { mutableStateOf<PublicacionComunidad?>(null) }
+    var eliminandoPostIds by remember { mutableStateOf(setOf<String>()) }
+
     val selectorImagenComunidad = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri ->
@@ -894,6 +982,17 @@ fun ComunidadScreen(
             val b64 = ImageUtils.uriToCompressedBase64(context, uri)
             if (b64.isNotEmpty()) {
                 imagenAdjuntaBase64 = b64
+            }
+        }
+    }
+
+    val selectorImagenEdicion = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            val b64 = ImageUtils.uriToCompressedBase64(context, uri)
+            if (b64.isNotEmpty()) {
+                imagenEditadaBase64 = b64
             }
         }
     }
@@ -913,6 +1012,186 @@ fun ComunidadScreen(
     DisposableEffect(usuario.id) {
         val reg = FirestoreService.escucharComunidad(usuario.id) { publicaciones = it }
         onDispose { reg.remove() }
+    }
+
+    // Diálogo para editar publicación propia
+    if (postEditando != null) {
+        val target = postEditando!!
+        AlertDialog(
+            onDismissRequest = { if (!guardandoEdicion) postEditando = null },
+            containerColor = colors.cardBg,
+            title = {
+                Text(
+                    text = "Editar publicación",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.purple
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = textoEditado,
+                        onValueChange = { textoEditado = it },
+                        placeholder = { Text("Escribe tu anuncio o mensaje...", fontSize = 13.sp) },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        maxLines = 6
+                    )
+
+                    if (imagenEditadaBase64.isNotEmpty()) {
+                        val bmpEdit = remember(imagenEditadaBase64) {
+                            ImageUtils.base64ToImageBitmap(imagenEditadaBase64)
+                        }
+                        if (bmpEdit != null) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Image(
+                                    bitmap = bmpEdit,
+                                    contentDescription = "Imagen de publicación",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(140.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .clickable { imagenEditadaBase64 = "" }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Quitar imagen",
+                                        tint = Color.White,
+                                        modifier = Modifier.padding(5.dp).size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { selectorImagenEdicion.launch("image/*") },
+                        border = BorderStroke(1.dp, colors.purple),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, tint = colors.purple, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (imagenEditadaBase64.isEmpty()) "Agregar imagen" else "Cambiar imagen",
+                            color = colors.purple,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !guardandoEdicion && (textoEditado.isNotBlank() || imagenEditadaBase64.isNotEmpty()),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.purple),
+                    shape = RoundedCornerShape(8.dp),
+                    onClick = {
+                        guardandoEdicion = true
+                        val mensajeLimpio = ProfanityFilter.censurar(textoEditado.trim())
+                        FirebaseFirestore.getInstance()
+                            .collection("comunidad")
+                            .document(target.id)
+                            .update(
+                                mapOf(
+                                    "mensaje" to mensajeLimpio,
+                                    "imagenBase64" to imagenEditadaBase64
+                                )
+                            )
+                            .addOnSuccessListener {
+                                guardandoEdicion = false
+                                postEditando = null
+                            }
+                            .addOnFailureListener {
+                                guardandoEdicion = false
+                                postEditando = null
+                            }
+                    }
+                ) {
+                    Text(
+                        text = if (guardandoEdicion) "Guardando..." else "Guardar cambios",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !guardandoEdicion,
+                    onClick = { postEditando = null }
+                ) {
+                    Text("Cancelar", color = colors.textMuted)
+                }
+            }
+        )
+    }
+
+    // Diálogo de confirmación para eliminar publicación propia
+    if (postAEliminar != null) {
+        val target = postAEliminar!!
+        val estaBorrando = target.id in eliminandoPostIds
+        AlertDialog(
+            onDismissRequest = { if (!estaBorrando) postAEliminar = null },
+            containerColor = colors.cardBg,
+            title = {
+                Text(
+                    text = "Eliminar publicación",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textDark
+                )
+            },
+            text = {
+                Text(
+                    text = "¿Seguro que deseas eliminar esta publicación de la comunidad?",
+                    fontSize = 13.sp,
+                    color = colors.textDark
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !estaBorrando,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    shape = RoundedCornerShape(8.dp),
+                    onClick = {
+                        eliminandoPostIds = eliminandoPostIds + target.id
+                        FirebaseFirestore.getInstance()
+                            .collection("comunidad")
+                            .document(target.id)
+                            .delete()
+                            .addOnSuccessListener {
+                                postAEliminar = null
+                            }
+                            .addOnFailureListener {
+                                eliminandoPostIds = eliminandoPostIds - target.id
+                                postAEliminar = null
+                            }
+                    }
+                ) {
+                    Text(
+                        text = if (estaBorrando) "Eliminando..." else "Eliminar",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !estaBorrando,
+                    onClick = { postAEliminar = null }
+                ) {
+                    Text("Cancelar", color = colors.textMuted)
+                }
+            }
+        )
     }
 
     Column(
@@ -935,7 +1214,6 @@ fun ComunidadScreen(
         )
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Caja para crear publicación con imagen y programación
         Surface(
             color = colors.cardBg,
             shape = RoundedCornerShape(10.dp),
@@ -957,7 +1235,6 @@ fun ComunidadScreen(
                     maxLines = 3
                 )
 
-                // Vista previa de imagen adjunta antes de publicar
                 if (imagenAdjuntaBase64.isNotEmpty()) {
                     val previewBmp = remember(imagenAdjuntaBase64) {
                         ImageUtils.base64ToImageBitmap(imagenAdjuntaBase64)
@@ -981,19 +1258,17 @@ fun ComunidadScreen(
                                     .padding(6.dp)
                                     .clickable { imagenAdjuntaBase64 = "" }
                             ) {
-                                Text(
-                                    text = "✕",
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Quitar imagen",
+                                    tint = Color.White,
+                                    modifier = Modifier.padding(6.dp).size(16.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                // Botones para adjuntar imagen y programar fecha/hora
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1002,6 +1277,7 @@ fun ComunidadScreen(
                     OutlinedButton(
                         onClick = { selectorImagenComunidad.launch("image/*") },
                         border = BorderStroke(1.dp, colors.purple),
+                        shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Icon(
@@ -1021,7 +1297,7 @@ fun ComunidadScreen(
                     OutlinedButton(
                         onClick = {
                             val cal = Calendar.getInstance()
-                            android.app.DatePickerDialog(
+                            val picker = android.app.DatePickerDialog(
                                 context,
                                 { _, year, month, day ->
                                     android.app.TimePickerDialog(
@@ -1045,15 +1321,25 @@ fun ComunidadScreen(
                                 cal.get(Calendar.YEAR),
                                 cal.get(Calendar.MONTH),
                                 cal.get(Calendar.DAY_OF_MONTH)
-                            ).show()
+                            )
+                            picker.datePicker.minDate = System.currentTimeMillis() - 1000L
+                            picker.show()
                         },
                         border = BorderStroke(1.dp, colors.purple),
+                        shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DateRange,
+                            contentDescription = null,
+                            tint = colors.purple,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
                         val etiquetaFecha = if (fechaProgramadaMillis == null) {
-                            "⏳ Programar"
+                            "Programar"
                         } else {
-                            "⏳ " + SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(fechaProgramadaMillis!!))
+                            SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(fechaProgramadaMillis!!))
                         }
                         Text(text = etiquetaFecha, color = colors.purple, fontSize = 12.sp)
                     }
@@ -1090,6 +1376,7 @@ fun ComunidadScreen(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.purple),
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.align(Alignment.End)
                 ) {
                     Text(
@@ -1124,6 +1411,7 @@ fun ComunidadScreen(
                     val esLanzamiento = post.novelaProgramadaId.isNotEmpty() && post.fechaLanzamiento > 0L
                     val esProgramadaFutura = post.timestamp > ahoraMillis
                     val esMiPost = post.autorId == usuario.id
+                    val estaBorrandoPost = post.id in eliminandoPostIds
 
                     Surface(
                         color = colors.cardBg,
@@ -1134,43 +1422,79 @@ fun ComunidadScreen(
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.clickable(enabled = !esMiPost) {
-                                    if (!esMiPost) onAbrirPerfilAutor(post.autorId)
-                                }
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Box(
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.bg)
-                                        .border(1.dp, colors.purple, CircleShape),
-                                    contentAlignment = Alignment.Center
+                                        .weight(1f)
+                                        .clickable(enabled = !esMiPost) {
+                                            if (!esMiPost) onAbrirPerfilAutor(post.autorId)
+                                        }
                                 ) {
-                                    if (fotoAutor != null) {
-                                        Image(
-                                            bitmap = fotoAutor,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.bg)
+                                            .border(1.dp, colors.purple, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (fotoAutor != null) {
+                                            Image(
+                                                bitmap = fotoAutor,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Icon(Icons.Outlined.AccountCircle, contentDescription = null, tint = colors.purple)
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = "${post.autorNombre}  •  Autor",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = colors.purple
                                         )
-                                    } else {
-                                        Icon(Icons.Outlined.AccountCircle, contentDescription = null, tint = colors.purple)
+                                        val subtitulo = if (esProgramadaFutura) {
+                                            "Programada para: " + SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(post.timestamp))
+                                        } else {
+                                            "Anuncio oficial"
+                                        }
+                                        Text(subtitulo, fontSize = 11.sp, color = colors.textMuted)
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = "${post.autorNombre} : Autor",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = colors.purple
-                                    )
-                                    val subtitulo = if (esProgramadaFutura) {
-                                        "Programada para: " + SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(post.timestamp))
-                                    } else {
-                                        "Anuncio oficial"
+
+                                if (esMiPost && !estaBorrandoPost) {
+                                    IconButton(
+                                        onClick = {
+                                            postEditando = post
+                                            textoEditado = post.mensaje
+                                            imagenEditadaBase64 = post.imagenBase64
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = "Editar publicación",
+                                            tint = colors.purple,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
-                                    Text(subtitulo, fontSize = 11.sp, color = colors.textMuted)
+                                    IconButton(
+                                        onClick = { postAEliminar = post },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = "Eliminar publicación",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -1178,7 +1502,6 @@ fun ComunidadScreen(
                                 Text(post.mensaje, fontSize = 14.sp, color = colors.textDark)
                             }
 
-                            // Imagen adjunta de la publicación
                             if (imagenPostBmp != null) {
                                 Image(
                                     bitmap = imagenPostBmp,
@@ -1228,8 +1551,8 @@ fun ComunidadScreen(
                                                 String.format("%02d:%02d:%02d", horas, mins, segs)
                                             }
                                             Text(
-                                                text = "⏳ Se publica en: $formato",
-                                                fontSize = 16.sp,
+                                                text = "Se publica en: $formato",
+                                                fontSize = 15.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = colors.purple
                                             )
@@ -1239,16 +1562,80 @@ fun ComunidadScreen(
                                                     val nov = novelas.find { it.id == post.novelaProgramadaId }
                                                     if (nov != null) onSeleccionarNovela(nov)
                                                 },
-                                                colors = ButtonDefaults.buttonColors(containerColor = colors.purple)
+                                                colors = ButtonDefaults.buttonColors(containerColor = colors.purple),
+                                                shape = RoundedCornerShape(8.dp)
                                             ) {
                                                 Text(
-                                                    text = "📖 ¡Ya disponible! Leer ahora",
+                                                    text = "Disponible  •  Leer ahora",
                                                     color = Color.White,
                                                     fontWeight = FontWeight.Bold
                                                 )
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            HorizontalDivider(color = colors.border.copy(alpha = 0.5f))
+
+                            val dioCorazon = post.usuariosCorazon.contains(usuario.id)
+                            val dioLike = post.usuariosLike.contains(usuario.id)
+                            val dioAplauso = post.usuariosAplauso.contains(usuario.id)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (dioCorazon) colors.purple.copy(alpha = 0.16f) else colors.bg,
+                                    border = BorderStroke(0.8.dp, if (dioCorazon) colors.purple else colors.border),
+                                    modifier = Modifier.clickable(enabled = !esMiPost) {
+                                        FirestoreService.reaccionarPublicacionComunidad(post.id, usuario.id, "corazon")
+                                    }
+                                ) {
+                                    Text(
+                                        text = "Me encanta ${post.usuariosCorazon.size}",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (dioCorazon) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (dioCorazon) colors.purple else colors.textDark.copy(alpha = if (esMiPost) 0.55f else 1f),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (dioLike) colors.purple.copy(alpha = 0.16f) else colors.bg,
+                                    border = BorderStroke(0.8.dp, if (dioLike) colors.purple else colors.border),
+                                    modifier = Modifier.clickable(enabled = !esMiPost) {
+                                        FirestoreService.reaccionarPublicacionComunidad(post.id, usuario.id, "like")
+                                    }
+                                ) {
+                                    Text(
+                                        text = "Me gusta ${post.usuariosLike.size}",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (dioLike) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (dioLike) colors.purple else colors.textDark.copy(alpha = if (esMiPost) 0.55f else 1f),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (dioAplauso) colors.purple.copy(alpha = 0.16f) else colors.bg,
+                                    border = BorderStroke(0.8.dp, if (dioAplauso) colors.purple else colors.border),
+                                    modifier = Modifier.clickable(enabled = !esMiPost) {
+                                        FirestoreService.reaccionarPublicacionComunidad(post.id, usuario.id, "aplauso")
+                                    }
+                                ) {
+                                    Text(
+                                        text = "Apoyo ${post.usuariosAplauso.size}",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (dioAplauso) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (dioAplauso) colors.purple else colors.textDark.copy(alpha = if (esMiPost) 0.55f else 1f),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
                                 }
                             }
                         }
@@ -1258,15 +1645,6 @@ fun ComunidadScreen(
         }
     }
 }
-
-fun parseHexColorSafe(hex: String, fallback: Color): Color {
-    return try {
-        Color(android.graphics.Color.parseColor(hex))
-    } catch (e: Exception) {
-        fallback
-    }
-}
-
 @Composable
 fun BibliotecaScreen(
     novelas: List<Novela>,
@@ -1280,6 +1658,7 @@ fun BibliotecaScreen(
     var tabIndex by remember { mutableIntStateOf(0) }
     var offlineList by remember { mutableStateOf(OfflineStorage.obtenerNovelasOffline(context)) }
     var mapaUsuarios by remember { mutableStateOf(emptyMap<String, UsuarioPerfil>()) }
+    var eliminandoIds by remember { mutableStateOf(setOf<String>()) }
 
     LaunchedEffect(usuariosQueSigo) {
         if (usuariosQueSigo.isNotEmpty()) {
@@ -1296,7 +1675,7 @@ fun BibliotecaScreen(
             .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
         Text("Mi Biblioteca", fontFamily = FontFamily.Serif, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = colors.textDark)
-        Text("Toca el ícono de ojo para mostrar u ocultar de tu perfil público", fontSize = 11.sp, color = colors.textMuted)
+        Text("Usa el icono de ojo para mostrar u ocultar de tu perfil público", fontSize = 11.sp, color = colors.textMuted)
         Spacer(modifier = Modifier.height(8.dp))
 
         TabRow(selectedTabIndex = tabIndex, containerColor = colors.cardBg, contentColor = colors.purple) {
@@ -1326,6 +1705,7 @@ fun BibliotecaScreen(
                             val portadaBmp = remember(novela?.portadaBase64) {
                                 ImageUtils.base64ToImageBitmap(novela?.portadaBase64 ?: "")
                             }
+                            val borrandoEste = rel.id in eliminandoIds
 
                             Surface(
                                 color = colors.cardBg,
@@ -1333,7 +1713,7 @@ fun BibliotecaScreen(
                                 border = BorderStroke(0.8.dp, colors.border),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { if (novela != null) onSeleccionarNovela(novela) }
+                                    .clickable(enabled = !borrandoEste) { if (novela != null) onSeleccionarNovela(novela) }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -1369,8 +1749,13 @@ fun BibliotecaScreen(
                                                     tint = if (rel.oculta) colors.textMuted else colors.purple
                                                 )
                                             }
-                                            IconButton(onClick = { FirestoreService.eliminarSeguimiento(rel.id) }) {
-                                                Icon(Icons.Outlined.Delete, contentDescription = "Eliminar", tint = MaterialTheme.colorScheme.error)
+                                            if (!borrandoEste) {
+                                                IconButton(onClick = {
+                                                    eliminandoIds = eliminandoIds + rel.id
+                                                    FirestoreService.eliminarSeguimiento(rel.id)
+                                                }) {
+                                                    Icon(Icons.Outlined.Delete, contentDescription = "Eliminar", tint = MaterialTheme.colorScheme.error)
+                                                }
                                             }
                                         }
                                         LinearProgressIndicator(
@@ -1400,6 +1785,7 @@ fun BibliotecaScreen(
                             val fotoSeguido = remember(perfilSeguido?.fotoBase64) {
                                 ImageUtils.base64ToImageBitmap(perfilSeguido?.fotoBase64 ?: "")
                             }
+                            val borrandoEste = segUser.id in eliminandoIds
 
                             Surface(
                                 color = colors.cardBg,
@@ -1407,7 +1793,7 @@ fun BibliotecaScreen(
                                 border = BorderStroke(0.8.dp, colors.border),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onAbrirPerfilAutor(segUser.seguidoId) }
+                                    .clickable(enabled = !borrandoEste) { onAbrirPerfilAutor(segUser.seguidoId) }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -1448,14 +1834,17 @@ fun BibliotecaScreen(
                                         )
                                     }
 
-                                    IconButton(onClick = {
-                                        FirestoreService.seguirODejarDeSeguirUsuario(
-                                            seguidor = UsuarioPerfil(id = segUser.seguidorId, usuario = segUser.seguidorNombre),
-                                            objetivo = UsuarioPerfil(id = segUser.seguidoId, usuario = segUser.seguidoNombre),
-                                            yaLoSigue = true
-                                        )
-                                    }) {
-                                        Icon(Icons.Outlined.Delete, contentDescription = "Dejar de seguir", tint = MaterialTheme.colorScheme.error)
+                                    if (!borrandoEste) {
+                                        IconButton(onClick = {
+                                            eliminandoIds = eliminandoIds + segUser.id
+                                            FirestoreService.seguirODejarDeSeguirUsuario(
+                                                seguidor = UsuarioPerfil(id = segUser.seguidorId, usuario = segUser.seguidorNombre),
+                                                objetivo = UsuarioPerfil(id = segUser.seguidoId, usuario = segUser.seguidoNombre),
+                                                yaLoSigue = true
+                                            )
+                                        }) {
+                                            Icon(Icons.Outlined.Delete, contentDescription = "Dejar de seguir", tint = MaterialTheme.colorScheme.error)
+                                        }
                                     }
                                 }
                             }
@@ -1527,7 +1916,8 @@ fun DetalleNovelaScreen(
     onVolver: () -> Unit,
     onLeerCapitulo: (Int) -> Unit,
     onAbrirPerfilAutor: (String) -> Unit,
-    onAgregarCapituloANovela: (Novela) -> Unit
+    onAgregarCapituloANovela: (Novela) -> Unit,
+    onEditarCapituloDeNovela: (Novela, String) -> Unit = { _, _ -> }
 ) {
     BackHandler { onVolver() }
 
@@ -1536,8 +1926,13 @@ fun DetalleNovelaScreen(
     val relacion = seguimientos.find { it.novelaId == novela.id }
     val esMiPropiaNovela = novela.autorId == usuario.id
     var mensajeBanner by remember { mutableStateOf("") }
+    var estaTerminadaLocal by remember(novela.id, novela.estaTerminada) {
+        mutableStateOf(novela.estaTerminada)
+    }
 
-    // Estados para reportar la novela con motivos seleccionables + "Otro motivo"
+    var capituloABorrar by remember { mutableStateOf<Capitulo?>(null) }
+    var borrandoCapituloId by remember { mutableStateOf<String?>(null) }
+
     var mostrarDialogoReporteNovela by remember { mutableStateOf(false) }
     val motivosPredefinidos = listOf(
         "Contenido inapropiado o explícito",
@@ -1550,8 +1945,11 @@ fun DetalleNovelaScreen(
     var motivoSeleccionado by remember { mutableStateOf(motivosPredefinidos.first()) }
     var otroMotivoTexto by remember { mutableStateOf("") }
 
-    // Recomendaciones al final de la novela:
-    // Mismo autor, o mínimo 1 etiqueta en común, o afinidad con los gustos del usuario
+    val ahora = System.currentTimeMillis()
+    val tieneCapituloProgramado = novela.fechaPublicacionProgramada > ahora
+    val tieneCapituloBorrador = novela.capitulos.any { it.esBorrador }
+    val hayCapituloPendientePorSalir = tieneCapituloProgramado || tieneCapituloBorrador
+
     val novelasRecomendadasDetalle = remember(novelas, novela.id, seguimientos) {
         val tagsNovelaActual = novela.etiquetas.map { it.lowercase() }.toSet()
         val idsLeidas = seguimientos.map { it.novelaId }.toSet()
@@ -1586,6 +1984,74 @@ fun DetalleNovelaScreen(
             .filter { it.second > 0 }
             .sortedByDescending { it.second }
             .take(8)
+    }
+
+    if (capituloABorrar != null) {
+        val targetCap = capituloABorrar!!
+        val estaBorrando = borrandoCapituloId == targetCap.id
+        AlertDialog(
+            onDismissRequest = { if (!estaBorrando) capituloABorrar = null },
+            containerColor = colors.cardBg,
+            title = {
+                Text(
+                    text = "Eliminar capítulo",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textDark
+                )
+            },
+            text = {
+                Text(
+                    text = "¿Seguro que deseas eliminar \"Capítulo ${targetCap.numero}: ${targetCap.titulo}\"? Esta acción no se puede deshacer.",
+                    fontSize = 13.sp,
+                    color = colors.textDark
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !estaBorrando,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    shape = RoundedCornerShape(8.dp),
+                    onClick = {
+                        borrandoCapituloId = targetCap.id
+                        val capsRestantes = novela.capitulos
+                            .filterNot { it.id == targetCap.id }
+                            .mapIndexed { idx, cap -> cap.copy(numero = idx + 1) }
+
+                        val sigueConPendientes = capsRestantes.any { it.esBorrador }
+                        val novelaActualizada = novela.copy(
+                            capitulos = capsRestantes,
+                            esPublicada = capsRestantes.any { !it.esBorrador },
+                            fechaPublicacionProgramada = if (sigueConPendientes) novela.fechaPublicacionProgramada else 0L
+                        )
+
+                        FirestoreService.guardarNovela(
+                            novela = novelaActualizada,
+                            onSuccess = {
+                                borrandoCapituloId = null
+                                capituloABorrar = null
+                                mensajeBanner = "Capítulo eliminado correctamente."
+                            },
+                            onFailure = {
+                                borrandoCapituloId = null
+                                capituloABorrar = null
+                                mensajeBanner = "No se pudo eliminar el capítulo."
+                            }
+                        )
+                    }
+                ) {
+                    Text(if (estaBorrando) "Eliminando..." else "Eliminar", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !estaBorrando,
+                    onClick = { capituloABorrar = null }
+                ) {
+                    Text("Cancelar", color = colors.textMuted)
+                }
+            }
+        )
     }
 
     if (mostrarDialogoReporteNovela) {
@@ -1696,7 +2162,7 @@ fun DetalleNovelaScreen(
                 onClick = onVolver,
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
             ) {
-                Text("← Volver", color = colors.purple, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("Volver", color = colors.purple, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
 
@@ -1714,22 +2180,48 @@ fun DetalleNovelaScreen(
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(novela.categoria.uppercase(), fontSize = 11.sp, color = colors.purple, fontWeight = FontWeight.Bold)
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (novela.estaTerminada) Color(0xFF2E7D32).copy(alpha = 0.14f) else colors.purple.copy(alpha = 0.14f),
-                    border = BorderStroke(
-                        width = 0.8.dp,
-                        color = if (novela.estaTerminada) Color(0xFF2E7D32) else colors.purple
-                    ),
-                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = if (novela.estaTerminada) "✓ TERMINADA" else "⏳ EN EMISIÓN",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (novela.estaTerminada) Color(0xFF2E7D32) else colors.purple,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (estaTerminadaLocal) Color(0xFF2E7D32).copy(alpha = 0.14f) else colors.purple.copy(alpha = 0.14f),
+                        border = BorderStroke(
+                            width = 0.8.dp,
+                            color = if (estaTerminadaLocal) Color(0xFF2E7D32) else colors.purple
+                        )
+                    ) {
+                        Text(
+                            text = if (estaTerminadaLocal) "TERMINADA" else "EN EMISIÓN",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (estaTerminadaLocal) Color(0xFF2E7D32) else colors.purple,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+
+                    if (esMiPropiaNovela) {
+                        Switch(
+                            checked = !estaTerminadaLocal,
+                            onCheckedChange = { enEmision ->
+                                estaTerminadaLocal = !enEmision
+                                com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                    .collection("novelas")
+                                    .document(novela.id)
+                                    .update("estaTerminada", !enEmision)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = colors.purple,
+                                uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = Color(0xFF2E7D32)
+                            )
+                        )
+                    }
                 }
                 Text(novela.titulo, fontFamily = FontFamily.Serif, fontSize = 23.sp, fontWeight = FontWeight.Bold, color = colors.textDark)
                 Text(
@@ -1741,10 +2233,10 @@ fun DetalleNovelaScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "♥ ${novela.corazones}  •  👍 ${novela.meGusta}  •  👎 ${novela.noMeGusta}\n👁 ${novela.vistas} Vistas  •  💬 ${novela.totalComentarios} Comentarios",
+                    text = "${novela.corazones} corazones  •  ${novela.meGusta} me gusta\n${novela.vistas} lecturas  •  ${novela.totalComentarios} comentarios",
                     fontSize = 11.sp,
-                    color = colors.purple,
-                    fontWeight = FontWeight.SemiBold
+                    color = colors.textMuted,
+                    fontWeight = FontWeight.Medium
                 )
             }
         }
@@ -1816,13 +2308,14 @@ fun DetalleNovelaScreen(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.purple),
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = when {
-                            relacion == null -> "+ Seguir novela"
+                            relacion == null -> "Seguir novela"
                             relacion.oculta -> "Oculta (Mostrar)"
-                            else -> "✓ Siguiendo (Ocultar)"
+                            else -> "Siguiendo (Ocultar)"
                         },
                         fontSize = 12.sp,
                         color = Color.White
@@ -1834,6 +2327,7 @@ fun DetalleNovelaScreen(
                         OfflineStorage.guardarOfflineEnApp(context, novela, null)
                         mensajeBanner = "Novela completa guardada solo dentro de la app"
                     },
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("Guardar en App", fontSize = 12.sp, color = colors.purple)
@@ -1851,6 +2345,7 @@ fun DetalleNovelaScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         novela.capitulos.forEachIndexed { index, cap ->
+            val estaBorrandoEste = borrandoCapituloId == cap.id
             Surface(
                 color = colors.cardBg,
                 shape = RoundedCornerShape(10.dp),
@@ -1858,20 +2353,60 @@ fun DetalleNovelaScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp)
-                    .clickable { onLeerCapitulo(index) }
+                    .clickable(enabled = !estaBorrandoEste) { onLeerCapitulo(index) }
             ) {
                 Row(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Capítulo ${cap.numero}: ${cap.titulo}", fontWeight = FontWeight.Bold, color = colors.textDark)
                         if (cap.esBorrador) {
-                            Text("BORRADOR PRIVADO (Solo visible para ti)", fontSize = 11.sp, color = colors.purple)
+                            val subtituloBorrador = if (tieneCapituloProgramado) {
+                                val fmt = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault())
+                                    .format(java.util.Date(novela.fechaPublicacionProgramada))
+                                "PROGRAMADO PARA $fmt (Solo visible para ti)"
+                            } else {
+                                "BORRADOR PRIVADO (Solo visible para ti)"
+                            }
+                            Text(subtituloBorrador, fontSize = 11.sp, color = colors.purple)
                         }
                     }
-                    if (!esMiPropiaNovela) {
+                    if (esMiPropiaNovela) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                enabled = !estaBorrandoEste,
+                                onClick = {
+                                    onEditarCapituloDeNovela(
+                                        novela.copy(estaTerminada = estaTerminadaLocal),
+                                        cap.id
+                                    )
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Editar capítulo",
+                                    tint = colors.purple,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            if (!estaBorrandoEste) {
+                                IconButton(
+                                    onClick = { capituloABorrar = cap },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = "Eliminar capítulo",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
                         TextButton(onClick = {
                             OfflineStorage.guardarOfflineEnApp(context, novela, cap)
                             mensajeBanner = "Capítulo '${cap.titulo}' guardado en la app"
@@ -1880,6 +2415,50 @@ fun DetalleNovelaScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (esMiPropiaNovela) {
+            val puedeAgregarNuevoCap = !estaTerminadaLocal && !hayCapituloPendientePorSalir
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    onAgregarCapituloANovela(novela.copy(estaTerminada = estaTerminadaLocal))
+                },
+                enabled = puedeAgregarNuevoCap,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (!puedeAgregarNuevoCap) colors.textMuted else colors.purple
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = "Agregar capítulo",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = when {
+                        estaTerminadaLocal ->
+                            "Obra terminada (activa En emisión arriba para añadir)"
+                        tieneCapituloProgramado -> {
+                            val fmt = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault())
+                                .format(java.util.Date(novela.fechaPublicacionProgramada))
+                            "Capítulo pendiente por salir ($fmt)"
+                        }
+                        tieneCapituloBorrador ->
+                            "Publica o elimina el borrador antes de añadir otro"
+                        else ->
+                            "Agregar nuevo capítulo"
+                    },
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
             }
         }
 
@@ -1949,6 +2528,7 @@ fun DetalleNovelaScreen(
         Spacer(modifier = Modifier.height(40.dp))
     }
 }
+
 @Composable
 fun LecturaScreen(
     usuario: UsuarioPerfil,
@@ -1977,6 +2557,11 @@ fun LecturaScreen(
     val capituloActual = novela.capitulos.getOrNull(indiceCap)
     var comentarios by remember { mutableStateOf(emptyList<ComentarioItem>()) }
     var nuevoComentario by remember { mutableStateOf("") }
+    var respondiendoA by remember(indiceCap) { mutableStateOf<ComentarioItem?>(null) }
+    var comentarioEditando by remember(indiceCap) { mutableStateOf<ComentarioItem?>(null) }
+    var textoEdicionComentario by remember { mutableStateOf("") }
+    var comentariosBorrando by remember { mutableStateOf(setOf<String>()) }
+
     var comentarioAReportar by remember { mutableStateOf<ComentarioItem?>(null) }
     var motivoReporteComentario by remember { mutableStateOf("") }
     var avisoReporte by remember(indiceCap) { mutableStateOf("") }
@@ -1996,6 +2581,10 @@ fun LecturaScreen(
         onDispose { reg?.remove() }
     }
 
+    val personasUnicasComentando = remember(comentarios) {
+        comentarios.map { it.usuarioId }.distinct().size
+    }
+
     val porcentajeLectura = if (scrollState.maxValue > 0) {
         ((scrollState.value.toFloat() / scrollState.maxValue.toFloat()) * 100).toInt().coerceIn(0, 100)
     } else 100
@@ -2011,14 +2600,56 @@ fun LecturaScreen(
         }
     }
 
+    if (comentarioEditando != null) {
+        val target = comentarioEditando!!
+        val parsedTarget = remember(target.id, target.texto) { parsearComentarioHilo(target.texto) }
+        AlertDialog(
+            onDismissRequest = { comentarioEditando = null },
+            title = { Text("Editar comentario", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = textoEdicionComentario,
+                    onValueChange = { textoEdicionComentario = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 4
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val limpio = ProfanityFilter.censurar(textoEdicionComentario.trim())
+                    if (limpio.isNotEmpty() && capituloActual != null) {
+                        val nuevoTextoFinal = construirComentarioHilo(
+                            respondidoA = parsedTarget.respondidoA,
+                            citaOriginal = parsedTarget.citaOriginal,
+                            texto = limpio
+                        )
+                        FirebaseFirestore.getInstance()
+                            .collection("novelas").document(novela.id)
+                            .collection("capitulos").document(capituloActual.id)
+                            .collection("comentarios").document(target.id)
+                            .update("texto", nuevoTextoFinal)
+                        avisoReporte = "Comentario actualizado."
+                    }
+                    comentarioEditando = null
+                }) {
+                    Text("Guardar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { comentarioEditando = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
     if (comentarioAReportar != null) {
         val com = comentarioAReportar!!
+        val parsedCom = remember(com.id, com.texto) { parsearComentarioHilo(com.texto) }
         AlertDialog(
             onDismissRequest = { comentarioAReportar = null },
             title = { Text("Reportar comentario de ${com.usuarioNombre}", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("\"${com.texto}\"", fontSize = 13.sp)
+                    Text("\"${parsedCom.textoLimpio}\"", fontSize = 13.sp)
                     OutlinedTextField(
                         value = motivoReporteComentario,
                         onValueChange = { motivoReporteComentario = it },
@@ -2083,7 +2714,7 @@ fun LecturaScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(onClick = onVolver) {
-                Text("← Volver", color = temaActual.texto, fontWeight = FontWeight.Bold)
+                Text("Volver", color = temaActual.texto, fontWeight = FontWeight.Bold)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 listOf(ConfigTemas.Sepia, ConfigTemas.Noche, ConfigTemas.Mistico, ConfigTemas.Claro).forEach { tema ->
@@ -2129,11 +2760,12 @@ fun LecturaScreen(
                     colorTexto = temaActual.texto
                 )
                 Spacer(modifier = Modifier.height(20.dp))
-                TextoCapitularDecorado(
+                ContenidoCapituloConImagenes(
                     contenido = capituloActual.contenido,
-                    colorAcento = temaActual.acento,
-                    colorTexto = temaActual.texto,
-                    tamanoTexto = tamanoTexto
+                    textColor = temaActual.texto,
+                    fontSize = tamanoTexto.sp,
+                    lineHeight = (tamanoTexto + 10f).sp,
+                    fontFamily = FontFamily.Serif
                 )
 
                 Spacer(modifier = Modifier.height(24.dp))
@@ -2146,7 +2778,7 @@ fun LecturaScreen(
                 ) {
                     if (indiceCap > 0) {
                         TextButton(onClick = { indiceCap-- }) {
-                            Text("← Anterior", color = temaActual.texto, fontWeight = FontWeight.Bold)
+                            Text("Anterior", color = temaActual.texto, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         Spacer(modifier = Modifier.width(1.dp))
@@ -2155,9 +2787,10 @@ fun LecturaScreen(
                     if (indiceCap < novela.capitulos.lastIndex) {
                         Button(
                             onClick = { indiceCap++ },
-                            colors = ButtonDefaults.buttonColors(containerColor = temaActual.acento)
+                            colors = ButtonDefaults.buttonColors(containerColor = temaActual.acento),
+                            shape = RoundedCornerShape(8.dp)
                         ) {
-                            Text("Siguiente →", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("Siguiente capítulo", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -2189,7 +2822,7 @@ fun LecturaScreen(
                     if (recomendacionesFin.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(18.dp))
                         Text(
-                            text = "Has llegado al último capítulo • Recomendadas para ti",
+                            text = "Has llegado al último capítulo  •  Recomendadas para ti",
                             fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
@@ -2247,85 +2880,101 @@ fun LecturaScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Comentarios (${comentarios.size})",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = temaActual.texto
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(
-                            onClick = {
-                                FirestoreService.registrarReaccionCapitulo(
-                                    novela = novela,
-                                    capituloId = capituloActual.id,
-                                    usuarioId = usuario.id,
-                                    tipo = "CORAZON"
-                                ) { aviso -> avisoReporte = aviso }
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (yaDioCorazon) Color(0xFFD81B60).copy(alpha = 0.20f) else Color.Transparent
-                            ),
-                            border = BorderStroke(if (yaDioCorazon) 1.5.dp else 1.dp, Color(0xFFD81B60)),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (yaDioCorazon) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                contentDescription = "Me encanta",
-                                tint = Color(0xFFD81B60),
-                                modifier = Modifier.size(16.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Comentarios (${comentarios.size})",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = temaActual.texto
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("${capituloActual.corazones}", color = Color(0xFFD81B60), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                text = "$personasUnicasComentando ${if (personasUnicasComentando == 1) "persona comentando" else "personas comentando"}",
+                                fontSize = 11.sp,
+                                color = temaActual.texto.copy(alpha = 0.65f)
+                            )
                         }
 
-                        OutlinedButton(
-                            onClick = {
-                                FirestoreService.registrarReaccionCapitulo(
-                                    novela = novela,
-                                    capituloId = capituloActual.id,
-                                    usuarioId = usuario.id,
-                                    tipo = "LIKE"
-                                ) { aviso -> avisoReporte = aviso }
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (yaDioLike) Color(0xFF1976D2).copy(alpha = 0.20f) else Color.Transparent
-                            ),
-                            border = BorderStroke(if (yaDioLike) 1.5.dp else 1.dp, Color(0xFF1976D2)),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (yaDioLike) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                                contentDescription = "Like",
-                                tint = Color(0xFF1976D2),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("${capituloActual.meGusta}", color = Color(0xFF1976D2), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = {
+                                    FirestoreService.registrarReaccionCapitulo(
+                                        novela = novela,
+                                        capituloId = capituloActual.id,
+                                        usuarioId = usuario.id,
+                                        tipo = "CORAZON"
+                                    ) { aviso -> avisoReporte = aviso }
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (yaDioCorazon) Color(0xFFD81B60).copy(alpha = 0.20f) else Color.Transparent
+                                ),
+                                border = BorderStroke(if (yaDioCorazon) 1.5.dp else 1.dp, Color(0xFFD81B60)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (yaDioCorazon) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Me encanta",
+                                    tint = Color(0xFFD81B60),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("${capituloActual.corazones}", color = Color(0xFFD81B60), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
 
-                        OutlinedButton(
-                            onClick = {
-                                FirestoreService.registrarReaccionCapitulo(
-                                    novela = novela,
-                                    capituloId = capituloActual.id,
-                                    usuarioId = usuario.id,
-                                    tipo = "DISLIKE"
-                                ) { aviso -> avisoReporte = aviso }
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (yaDioDislike) Color(0xFFD32F2F).copy(alpha = 0.20f) else Color.Transparent
-                            ),
-                            border = BorderStroke(if (yaDioDislike) 1.5.dp else 1.dp, Color(0xFFD32F2F)),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text("👎 ${capituloActual.noMeGusta}", color = Color(0xFFD32F2F), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            OutlinedButton(
+                                onClick = {
+                                    FirestoreService.registrarReaccionCapitulo(
+                                        novela = novela,
+                                        capituloId = capituloActual.id,
+                                        usuarioId = usuario.id,
+                                        tipo = "LIKE"
+                                    ) { aviso -> avisoReporte = aviso }
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (yaDioLike) Color(0xFF1976D2).copy(alpha = 0.20f) else Color.Transparent
+                                ),
+                                border = BorderStroke(if (yaDioLike) 1.5.dp else 1.dp, Color(0xFF1976D2)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (yaDioLike) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                                    contentDescription = "Me gusta",
+                                    tint = Color(0xFF1976D2),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("${capituloActual.meGusta}", color = Color(0xFF1976D2), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    FirestoreService.registrarReaccionCapitulo(
+                                        novela = novela,
+                                        capituloId = capituloActual.id,
+                                        usuarioId = usuario.id,
+                                        tipo = "DISLIKE"
+                                    ) { aviso -> avisoReporte = aviso }
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (yaDioDislike) Color(0xFFD32F2F).copy(alpha = 0.20f) else Color.Transparent
+                                ),
+                                border = BorderStroke(if (yaDioDislike) 1.5.dp else 1.dp, Color(0xFFD32F2F)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (yaDioDislike) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                                    contentDescription = "No me gusta",
+                                    tint = Color(0xFFD32F2F),
+                                    modifier = Modifier.size(16.dp).rotate(180f)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("${capituloActual.noMeGusta}", color = Color(0xFFD32F2F), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
@@ -2337,11 +2986,57 @@ fun LecturaScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
+                if (respondiendoA != null) {
+                    val targetReply = respondiendoA!!
+                    val parsedReply = remember(targetReply.id, targetReply.texto) { parsearComentarioHilo(targetReply.texto) }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = temaActual.acento.copy(alpha = 0.14f),
+                        border = BorderStroke(0.8.dp, temaActual.acento),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Respondiendo a ${targetReply.usuarioNombre}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = temaActual.acento
+                                )
+                                Text(
+                                    text = parsedReply.textoLimpio,
+                                    fontSize = 11.sp,
+                                    color = temaActual.texto.copy(alpha = 0.75f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { respondiendoA = null },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Cancelar respuesta", tint = temaActual.texto, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = nuevoComentario,
                         onValueChange = { nuevoComentario = it },
-                        placeholder = { Text("Escribe un comentario sobre este capítulo...", color = Color.DarkGray) },
+                        placeholder = {
+                            Text(
+                                text = if (respondiendoA != null) "Escribe tu respuesta..." else "Escribe un comentario sobre este capítulo...",
+                                color = Color.DarkGray
+                            )
+                        },
                         textStyle = TextStyle(color = Color.Black, fontSize = 14.sp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = Color.White,
@@ -2353,10 +3048,27 @@ fun LecturaScreen(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Button(onClick = {
-                        FirestoreService.publicarComentario(novela, capituloActual.id, usuario, nuevoComentario)
-                        nuevoComentario = ""
-                    }) {
+                    Button(
+                        shape = RoundedCornerShape(8.dp),
+                        onClick = {
+                            val limpio = nuevoComentario.trim()
+                            if (limpio.isNotEmpty()) {
+                                val textoConHilo = if (respondiendoA != null) {
+                                    val targetParsed = parsearComentarioHilo(respondiendoA!!.texto)
+                                    construirComentarioHilo(
+                                        respondidoA = respondiendoA!!.usuarioNombre,
+                                        citaOriginal = targetParsed.textoLimpio,
+                                        texto = limpio
+                                    )
+                                } else {
+                                    limpio
+                                }
+                                FirestoreService.publicarComentario(novela, capituloActual.id, usuario, textoConHilo)
+                                nuevoComentario = ""
+                                respondiendoA = null
+                            }
+                        }
+                    ) {
                         Text("Enviar")
                     }
                 }
@@ -2367,46 +3079,113 @@ fun LecturaScreen(
                         ImageUtils.base64ToImageBitmap(com.usuarioFotoBase64)
                     }
                     val esAutorDeLaObra = com.usuarioId == novela.autorId
+                    val esMiComentario = com.usuarioId == usuario.id
+                    val parsedCom = remember(com.id, com.texto) { parsearComentarioHilo(com.texto) }
+                    val borrandoEsteCom = com.id in comentariosBorrando
 
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = temaActual.texto.copy(alpha = 0.08f)),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    Surface(
+                        color = temaActual.texto.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .padding(start = if (parsedCom.respondidoA != null) 16.dp else 0.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(temaActual.fondo)
-                                    .border(1.dp, temaActual.acento, CircleShape)
-                                    .clickable { onAbrirPerfilAutor(com.usuarioId) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (fotoComentario != null) {
-                                    Image(bitmap = fotoComentario, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                } else {
-                                    Icon(Icons.Outlined.AccountCircle, contentDescription = null, tint = temaActual.acento, modifier = Modifier.size(24.dp))
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.Top) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(temaActual.fondo)
+                                        .border(1.dp, temaActual.acento, CircleShape)
+                                        .clickable { onAbrirPerfilAutor(com.usuarioId) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (fotoComentario != null) {
+                                        Image(bitmap = fotoComentario, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    } else {
+                                        Icon(Icons.Outlined.AccountCircle, contentDescription = null, tint = temaActual.acento, modifier = Modifier.size(24.dp))
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (esAutorDeLaObra) "${com.usuarioNombre}  •  Autor" else com.usuarioNombre,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = temaActual.acento,
+                                        modifier = Modifier.clickable { onAbrirPerfilAutor(com.usuarioId) }
+                                    )
+                                    if (parsedCom.respondidoA != null) {
+                                        Text(
+                                            text = "En respuesta a @${parsedCom.respondidoA}" + (parsedCom.citaOriginal?.let { ": \"$it\"" } ?: ""),
+                                            fontSize = 11.sp,
+                                            fontStyle = FontStyle.Italic,
+                                            color = temaActual.texto.copy(alpha = 0.65f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(parsedCom.textoLimpio, fontSize = 14.sp, color = temaActual.texto)
+                                }
+
+                                if (!esMiComentario) {
+                                    IconButton(
+                                        onClick = { comentarioAReportar = com },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        IconoBocinaReporte(tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = { respondiendoA = com },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(28.dp)
+                                ) {
+                                    Text("Responder", fontSize = 11.sp, color = temaActual.acento, fontWeight = FontWeight.SemiBold)
+                                }
 
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (esAutorDeLaObra) "${com.usuarioNombre} : Autor" else com.usuarioNombre,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    color = temaActual.acento,
-                                    modifier = Modifier.clickable { onAbrirPerfilAutor(com.usuarioId) }
-                                )
-                                Text(com.texto, fontSize = 14.sp, color = temaActual.texto)
-                            }
-                            if (com.usuarioId != usuario.id) {
-                                IconButton(onClick = { comentarioAReportar = com }) {
-                                    IconoBocinaReporte(tint = MaterialTheme.colorScheme.error)
+                                if (esMiComentario) {
+                                    TextButton(
+                                        onClick = {
+                                            comentarioEditando = com
+                                            textoEdicionComentario = parsedCom.textoLimpio
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(28.dp)
+                                    ) {
+                                        Text("Editar", fontSize = 11.sp, color = temaActual.acento, fontWeight = FontWeight.SemiBold)
+                                    }
+
+                                    if (!borrandoEsteCom) {
+                                        TextButton(
+                                            onClick = {
+                                                comentariosBorrando = comentariosBorrando + com.id
+                                                val db = FirebaseFirestore.getInstance()
+                                                db.collection("novelas").document(novela.id)
+                                                    .collection("capitulos").document(capituloActual.id)
+                                                    .collection("comentarios").document(com.id)
+                                                    .delete()
+                                                val nuevoTotal = (novela.totalComentarios - 1).coerceAtLeast(0)
+                                                db.collection("novelas").document(novela.id)
+                                                    .update("totalComentarios", nuevoTotal)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(28.dp)
+                                        ) {
+                                            Text("Eliminar", fontSize = 11.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2416,5 +3195,12 @@ fun LecturaScreen(
                 Spacer(modifier = Modifier.height(48.dp))
             }
         }
+    }
+}
+fun parseHexColorSafe(hex: String, fallback: Color): Color {
+    return try {
+        Color(android.graphics.Color.parseColor(hex))
+    } catch (e: Exception) {
+        fallback
     }
 }
