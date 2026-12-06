@@ -648,7 +648,7 @@ fun PerfilScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             if (usuario.enlacesRedes.isEmpty()) {
-                Text("Aún no hay redes", fontSize = 13.sp, color = colors.textMuted)
+                Text("Aún no hay redes puestas.", fontSize = 13.sp, color = colors.textMuted)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     usuario.enlacesRedes.forEach { enlace ->
