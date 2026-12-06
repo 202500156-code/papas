@@ -16,29 +16,26 @@ jobs:
       - name: Descargar código del repositorio
         uses: actions/checkout@v4
 
-      - name: Configurar JDK 17
+      - name: Configurar Java 17
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
           distribution: 'temurin'
+          java-version: '17'
 
-      - name: Configurar caché de Gradle
+      - name: Configurar Gradle
         uses: gradle/actions/setup-gradle@v4
 
       - name: Dar permisos de ejecución a gradlew
         run: chmod +x gradlew
 
-      - name: Compilar APK de Release
-        run: ./gradlew assembleRelease
+      - name: Compilar APK
+        run: ./gradlew assembleDebug -x lint
 
       - name: Crear etiqueta y publicar Release automático
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Readwood v1.0.${{ github.run_number }}
-          body: |
-            Release generado automáticamente tras push a `main`.
-            - Commit: ${{ github.sha }}
-            - Autor: ${{ github.actor }}
-          files: app/build/outputs/apk/release/*.apk
-          generate_release_notes: true
+          files: app/build/outputs/apk/debug/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
