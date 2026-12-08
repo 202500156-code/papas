@@ -39,6 +39,18 @@ Esta aplicación es nativa únicamente para **Android** (no aplica para iOS ni p
 2. **Gestión de lecturas:** Desde la pantalla principal puede agregar títulos, consultar su lista de libros y actualizar su progreso de lectura.
 3. **Sincronización:** Los registros y avances se almacenan en Cloud Firestore para respaldar la información entre sesiones.
 
+## Imagenes de como funciona
+<img width="250" height="600" alt="image" src="https://github.com/user-attachments/assets/9e4d1644-7f17-4e56-9852-0fa9738faaac" />
+<img width="250" height="600" alt="image" src="https://github.com/user-attachments/assets/1070befd-11d4-435e-a29e-56c70f97fd5d" />
+<img width="250" height="600" alt="image" src="https://github.com/user-attachments/assets/f6e01bcd-0706-4603-8d76-c043f5b1c026" />
+<img width="250" height="600" alt="image" src="https://github.com/user-attachments/assets/802d0bca-578d-4895-a776-061839de9f7e" />
+<img width="250" height="600" alt="image" src="https://github.com/user-attachments/assets/2aa60221-55b3-43a5-bdb2-a85c08234591" />
+<img width="250" height="600" alt="image" src="https://github.com/user-attachments/assets/a90dbf45-7f0a-4e94-b2bf-5d64bea33c50" />
+<img width="250" height="600" alt="image" src="https://github.com/user-attachments/assets/442ca44b-b724-4b71-95a1-84a40ad8ee12" />
+
+
+
+
 ## Stack tecnológico
 
 * **Lenguaje:** Kotlin
